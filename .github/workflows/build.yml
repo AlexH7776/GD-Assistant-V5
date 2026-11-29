@@ -17,6 +17,19 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # The build action upgrades LLVM itself, but a Chocolatey timeout there
+      # leaves an old clang that the runner's C++ library refuses. Retry first.
+      - name: Update LLVM (with retries)
+        shell: pwsh
+        run: |
+          for ($i = 1; $i -le 4; $i++) {
+            choco upgrade llvm -y --no-progress
+            if ($LASTEXITCODE -eq 0) { break }
+            Write-Host "LLVM upgrade failed (attempt $i), retrying..."
+            Start-Sleep -Seconds 30
+          }
+          & "C:\Program Files\LLVM\bin\clang.exe" --version
+
       - name: Build the mod
         id: build
         uses: geode-sdk/build-geode-mod@main

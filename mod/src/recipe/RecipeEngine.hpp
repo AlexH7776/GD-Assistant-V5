@@ -1,0 +1,88 @@
+#pragma once
+
+// Recipe tools engine: C++ port of helper/recipe_engine.py.
+// Pure C++ + matjson so it can be unit-tested outside the game
+// (tests/cpp/test_recipe.cpp runs tests/recipe_vectors.json against it).
+
+#include <matjson.hpp>
+
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace cgd {
+
+// Ordered GD object properties (key -> value), e.g. "1,8,2,45,3,15"
+class Props {
+public:
+    std::vector<std::pair<std::string, std::string>> items;
+
+    std::string const* get(std::string_view key) const;
+    void set(std::string const& key, std::string value);
+    void erase(std::string_view key);
+    bool has(std::string_view key) const { return get(key) != nullptr; }
+};
+
+Props parseObjectString(std::string_view str);
+std::string serializeObject(Props const& props);
+bool isNumeric(std::string_view s);
+bool parseNumber(std::string_view s, double& out);
+std::string formatNumber(double x); // throws std::runtime_error for NaN/inf
+
+struct SelectedObject {
+    int uid = 0;
+    Props props;
+};
+
+struct Limits {
+    long long maxOps = 200000;
+    long long maxNew = 20000;
+    long long maxRepeat = 100000;
+};
+
+struct RunResult {
+    std::vector<int> remove;
+    std::vector<std::pair<int, std::string>> replace; // uid, data
+    std::vector<std::pair<int, std::string>> add;     // ref (negative), data
+    std::vector<int> select;
+};
+
+struct ParamInfo {
+    std::string id;
+    std::string label;
+    std::string type; // number | int | bool | text
+    matjson::Value defaultValue;
+    bool hasMin = false, hasMax = false;
+    double min = 0, max = 0;
+};
+
+struct CompiledRecipe; // opaque
+
+struct Recipe {
+    std::string id, name, label, description, selection, color;
+    int icon = 0;
+    std::vector<ParamInfo> params;
+    matjson::Value json;                    // the original recipe JSON
+    std::shared_ptr<CompiledRecipe> compiled;
+};
+
+// Validates + compiles. On failure returns false and sets `error`.
+bool compileRecipe(matjson::Value const& json, Recipe& out, std::string& error);
+
+// Runs a compiled recipe. On failure returns false and sets `error`.
+bool runRecipe(
+    Recipe const& recipe,
+    matjson::Value const& params,
+    std::vector<SelectedObject> const& selection,
+    std::map<std::string, double> const& view,
+    Limits const& limits,
+    uint64_t seed,
+    RunResult& out,
+    std::string& error
+);
+
+} // namespace cgd

@@ -1,0 +1,7 @@
+build/
+mod/build/
+dist/
+__pycache__/
+*.pyc
+tests/fuzz_vectors.json
+helper/build_info.json

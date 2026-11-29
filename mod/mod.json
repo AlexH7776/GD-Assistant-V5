@@ -1,0 +1,75 @@
+{
+	"geode": "6.0.0",
+	"gd": {
+		"win": "2.2091"
+	},
+	"id": "local.gd-build-assistant",
+	"name": "Build Assistant",
+	"version": "v2.2.0",
+	"developer": "you",
+	"description": "Chat with Claude in the level editor: it sees and edits your level live and builds new editor tools for you.",
+	"dependencies": {
+		"geode.node-ids": ">=v1.24.0"
+	},
+	"resources": {
+		"sprites": [
+			"resources/*.png"
+		]
+	},
+	"settings": {
+		"connection-title": {
+			"type": "title",
+			"name": "Connection"
+		},
+		"helper-url": {
+			"type": "string",
+			"name": "Helper address",
+			"description": "Where the Build Assistant helper app is listening. Only change this if you changed the helper's port.",
+			"default": "http://127.0.0.1:47823"
+		},
+		"model": {
+			"type": "string",
+			"name": "Claude model",
+			"description": "Model alias passed to Claude Code, like <cy>sonnet</c> or <cy>opus</c>. Leave empty to use Claude Code's default.",
+			"default": ""
+		},
+		"effort": {
+			"type": "string",
+			"name": "Effort",
+			"description": "How much effort Claude puts into each request. Higher effort means more thinking, more checking and polishing of its work, and a longer time limit, but replies take longer and use more of your Claude plan's usage. <cy>Default</c> uses Claude Code's own default. Some models may not support every level.",
+			"default": "Default",
+			"one-of": ["Default", "Low", "Medium", "High", "Extra high", "Max"]
+		},
+		"camera": {
+			"type": "string",
+			"name": "Claude's camera",
+			"description": "How Claude takes pictures of the level. <cy>Editor view</c> photographs the editor's own drawing in preview mode (color triggers, glow and copy colors look like in the game) and falls back to copies if that fails. <cy>Copies</c> always draws copies of the objects with start colors (use this if Editor view ever causes flicker or wrong colors).",
+			"default": "Editor view",
+			"one-of": ["Editor view", "Copies"]
+		},
+		"editing-title": {
+			"type": "title",
+			"name": "Editing"
+		},
+		"max-new-objects": {
+			"type": "int",
+			"name": "Max new objects",
+			"description": "Safety limit for how many objects Claude can create in one reply, or a tool in one run.",
+			"default": 20000,
+			"min": 100,
+			"max": 200000
+		},
+		"select-results": {
+			"type": "bool",
+			"name": "Select results",
+			"description": "Select what Claude or a tool made, so you can see it. Claude only selects things when you have nothing selected, so it never gets in the way of your work.",
+			"default": true
+		},
+		"show-edit-tab-buttons": {
+			"type": "bool",
+			"name": "Tool buttons in Edit tab",
+			"description": "Add a button for each saved tool to the editor's Edit tab (on its last pages).",
+			"default": true
+		}
+	}
+}

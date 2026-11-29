@@ -1,0 +1,41 @@
+#pragma once
+
+#include "recipe/RecipeEngine.hpp"
+
+#include <Geode/Geode.hpp>
+
+namespace cgd {
+
+// Lists saved tools with Run / Delete.
+class ToolsPopup : public geode::Popup {
+public:
+    static void open();
+    void rebuild();
+
+protected:
+    bool initTools();
+    geode::ScrollLayer* m_scroll = nullptr;
+};
+
+// Asks for a tool's parameters, then runs it.
+class ToolParamsPopup : public geode::Popup {
+public:
+    static void open(Recipe const& recipe);
+
+protected:
+    bool initParams(Recipe const& recipe);
+    void onRun();
+    std::string m_toolId;
+    std::vector<std::pair<std::string, geode::TextInput*>> m_inputs;
+    std::vector<std::pair<std::string, CCMenuItemToggler*>> m_toggles;
+};
+
+// Runs a tool: opens the parameter popup if it has params, otherwise runs now.
+void startTool(std::string const& toolId);
+// Runs a tool immediately with the given params.
+void runToolNow(Recipe const& recipe, matjson::Value const& params);
+
+// Button for the editor's Edit tab.
+CCMenuItemSpriteExtra* createToolButton(Recipe const& recipe);
+
+} // namespace cgd

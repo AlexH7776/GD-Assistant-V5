@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Builds and runs the C++ recipe engine tests on Linux/macOS.
+# Needs checkouts of geode-sdk/json (matjson v4.1.0), geode-sdk/result (v1.4.1),
+# geode-sdk/ordered-map and fastfloat/fast_float (v8.3.2) in $DEPS.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+DEPS="${DEPS:-$ROOT/../deps}"
+OUT="${OUT:-/tmp/cgd-recipe-test}"
+mkdir -p "$OUT"
+CXX="${CXX:-g++}"
+"$CXX" -std=c++23 -O1 -g ${SAN:-} -Wall -Wextra -Wno-unused-parameter \
+  -I"$DEPS/matjson/include" -I"$DEPS/result/include" -I"$DEPS/ordered-map/include" -I"$DEPS/fast_float/include" \
+  "$ROOT/tests/cpp/test_recipe.cpp" "$ROOT/mod/src/recipe/RecipeEngine.cpp" \
+  "$DEPS"/matjson/src/{value,impl,parser,dump,iterator}.cpp "$DEPS/matjson/src/external/zmij.cc" \
+  -o "$OUT/test_recipe"
+"$OUT/test_recipe" "$ROOT/tests/recipe_vectors.json"

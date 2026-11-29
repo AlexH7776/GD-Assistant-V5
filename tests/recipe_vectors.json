@@ -1,0 +1,2218 @@
+{
+ "cases": [
+  {
+   "name": "add_basic",
+   "recipe": {
+    "id": "t",
+    "name": "Test",
+    "label": "Test",
+    "description": "",
+    "selection": "optional",
+    "color": "cyan",
+    "params": [],
+    "run": [
+     {
+      "do": "add",
+      "props": {
+       "id": 1,
+       "x": 15,
+       "y": "15+30"
+      }
+     }
+    ]
+   },
+   "params": {},
+   "selection": [],
+   "view": {
+    "cx": 300,
+    "cy": 200,
+    "min_x": 0,
+    "max_x": 600,
+    "min_y": 50,
+    "max_y": 350,
+    "w": 600,
+    "h": 300,
+    "ground_y": 0
+   },
+   "expect": {
+    "remove": [],
+    "replace": [],
+    "add": [
+     {
+      "ref": -1,
+      "data": "1,1,2,15,3,45"
+     }
+    ],
+    "select": [
+     -1
+    ]
+   }
+  },
+  {
+   "name": "precedence",
+   "recipe": {
+    "id": "t",
+    "name": "Test",
+    "label": "Test",
+    "description": "",
+    "selection": "optional",
+    "color": "cyan",
+    "params": [],
+    "run": [
+     {
+      "do": "add",
+      "props": {
+       "id": 1,
+       "x": "2+3*4-6/3",
+       "y": "(2+3)*4 % 7",
+       "6": "-2*-3",
+       "32": "1/3"
+      }
+     }
+    ]
+   },
+   "params": {},
+   "selection": [],
+   "view": {
+    "cx": 300,
+    "cy": 200,
+    "min_x": 0,
+    "max_x": 600,
+    "min_y": 50,
+    "max_y": 350,
+    "w": 600,
+    "h": 300,
+    "ground_y": 0
+   },
+   "expect": {
+    "remove": [],
+    "replace": [],
+    "add": [
+     {
+      "ref": -1,
+      "data": "1,1,2,12,3,6,6,6,32,0.3333"
+     }
+    ],
+    "select": [
+     -1
+    ]
+   }
+  },
+  {
+   "name": "string_concat",
+   "recipe": {
+    "id": "t",
+    "name": "Test",
+    "label": "Test",
+    "description": "",
+    "selection": "optional",
+    "color": "cyan",
+    "params": [],
+    "run": [
+     {
+      "do": "add",
+      "props": {
+       "id": 914,
+       "x": 0,
+       "y": 0,
+       "text": "'a' + 1 + 2.5",
+       "57": "1 + '.' + 2"
+      }
+     }
+    ]
+   },
+   "params": {},
+   "selection": [],
+   "view": {
+    "cx": 300,
+    "cy": 200,
+    "min_x": 0,
+    "max_x": 600,
+    "min_y": 50,
+    "max_y": 350,
+    "w": 600,
+    "h": 300,
+    "ground_y": 0
+   },
+   "expect": {
+    "remove": [],
+    "replace": [],
+    "add": [
+     {
+      "ref": -1,
+      "data": "1,914,2,0,3,0,31,a12.5,57,1.2"
+     }
+    ],
+    "select": [
+     -1
+    ]
+   }
+  },
+  {
+   "name": "number_format",
+   "recipe": {
+    "id": "t",
+    "name": "Test",
+    "label": "Test",
+    "description": "",
+    "selection": "optional",
+    "color": "cyan",
+    "params": [],
+    "run": [
+     {
+      "do": "add",
+      "props": {
+       "id": 1,
+       "x": "0.1+0.2",
+       "y": "-0.00001",
+       "6": "1e3",
+       "32": "2/3",
+       "128": "123456.123456"
+      }
+     }
+    ]
+   },
+   "params": {},
+   "selection": [],
+   "view": {
+    "cx": 300,
+    "cy": 200,
+    "min_x": 0,
+    "max_x": 600,
+    "min_y": 50,
+    "max_y": 350,
+    "w": 600,
+    "h": 300,
+    "ground_y": 0
+   },
+   "expect": {
+    "remove": [],
+    "replace": [],
+    "add": [
+     {
+      "ref": -1,
+      "data": "1,1,2,0.3,3,0,6,1000,32,0.6667,128,123456.1235"
+     }
+    ],
+    "select": [
+     -1
+    ]
+   }
+  },
+  {
+   "name": "repeat_params",
+   "recipe": {
+    "id": "t",
+    "name": "Test",
+    "label": "Test",
+    "description": "",
+    "selection": "optional",
+    "color": "cyan",
+    "params": [
+     {
+      "id": "n",
+      "label": "n",
+      "type": "int",
+      "default": 3,
+      "min": 1,
+      "max": 10
+     },
+     {
+      "id": "sx",
+      "label": "sx",
+      "type": "number",
+      "default": 100
+     }
+    ],
+    "run": [
+     {
+      "do": "repeat",
+      "count": "n",
+      "var": "i",
+      "body": [
+       {
+        "do": "add",
+        "props": {
+         "id": 8,
+         "x": "sx + 30*i",
+         "y": 15
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "params": {
+    "n": 4.7
+   },
+   "selection": [],
+   "view": {
+    "cx": 300,
+    "cy": 200,
+    "min_x": 0,
+    "max_x": 600,
+    "min_y": 50,
+    "max_y": 350,
+    "w": 600,
+    "h": 300,
+    "ground_y": 0
+   },
+   "expect": {
+    "remove": [],
+    "replace": [],
+    "add": [
+     {
+      "ref": -1,
+      "data": "1,8,2,100,3,15"
+     },
+     {
+      "ref": -2,
+      "data": "1,8,2,130,3,15"
+     },
+     {
+      "ref": -3,
+      "data": "1,8,2,160,3,15"
+     },
+     {
+      "ref": -4,
+      "data": "1,8,2,190,3,15"
+     }
+    ],
+    "select": [
+     -1,
+     -2,
+     -3,
+     -4
+    ]
+   }
+  },
+  {
+   "name": "param_clamp",
+   "recipe": {
+    "id": "t",
+    "name": "Test",
+    "label": "Test",
+    "description": "",
+    "selection": "optional",
+    "color": "cyan",
+    "params": [
+     {
+      "id": "n",
+      "label": "n",
+      "type": "int",
+      "default": 2,
+      "min": 1,
+      "max": 3
+     }
+    ],
+    "run": [
+     {
+      "do": "repeat",
+      "count": "n",
+      "body": [
+       {
+        "do": "add",
+        "props": {
+         "id": 1,
+         "x": "i",
+         "y": 0
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "params": {
+    "n": 99
+   },
+   "selection": [],
+   "view": {
+    "cx": 300,
+    "cy": 200,
+    "min_x": 0,
+    "max_x": 600,
+    "min_y": 50,
+    "max_y": 350,
+    "w": 600,
+    "h": 300,
+    "ground_y": 0
+   },
+   "expect": {
+    "remove": [],
+    "replace": [],
+    "add": [
+     {
+      "ref": -1,
+      "data": "1,1,2,0,3,0"
+     },
+     {
+      "ref": -2,
+      "data": "1,1,2,1,3,0"
+     },
+     {
+      "ref": -3,
+      "data": "1,1,2,2,3,0"
+     }
+    ],
+    "select": [
+     -1,
+     -2,
+     -3
+    ]
+   }
+  },
+  {
+   "name": "param_bool_text",
+   "recipe": {
+    "id": "t",
+    "name": "Test",
+    "label": "Test",
+    "description": "",
+    "selection": "optional",
+    "color": "cyan",
+    "params": [
+     {
+      "id": "b",
+      "label": "b",
+      "type": "bool",
+      "default": false
+     },
+     {
+      "id": "t",
+      "label": "t",
+      "type": "text",
+      "default": "hi"
+     }
+    ],
+    "run": [
+     {
+      "do": "if",
+      "cond": "b",
+      "then": [
+       {
+        "do": "add",
+        "props": {
+         "id": 914,
+         "x": 1,
+         "y": 2,
+         "text": "t"
+        }
+       }
+      ],
+      "else": [
+       {
+        "do": "add",
+        "props": {
+         "id": 1,
+         "x": 0,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "params": {
+    "b": "true"
+   },
+   "selection": [],
+   "view": {
+    "cx": 300,
+    "cy": 200,
+    "min_x": 0,
+    "max_x": 600,
+    "min_y": 50,
+    "max_y": 350,
+    "w": 600,
+    "h": 300,
+    "ground_y": 0
+   },
+   "expect": {
+    "remove": [],
+    "replace": [],
+    "add": [
+     {
+      "ref": -1,
+      "data": "1,914,2,1,3,2,31,hi"
+     }
+    ],
+    "select": [
+     -1
+    ]
+   }
+  },
+  {
+   "name": "for_each_copy",
+   "recipe": {
+    "id": "t",
+    "name": "Test",
+    "label": "Test",
+    "description": "",
+    "selection": "required",
+    "color": "cyan",
+    "params": [],
+    "run": [
+     {
+      "do": "for_each",
+      "var": "o",
+      "body": [
+       {
+        "do": "copy",
+        "of": "o",
+        "props": {
+         "x": "o.x + 300",
+         "rot": "o.rot + 45"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "params": {},
+   "selection": [
+    {
+     "uid": 10,
+     "data": "1,1,2,15,3,15"
+    },
+    {
+     "uid": 11,
+     "data": "1,8,2,45,3,15,6,90,57,1.20"
+    },
+    {
+     "uid": 12,
+     "data": "1,1,2,105,3,75,21,1004,128,2,129,0.5"
+    }
+   ],
+   "view": {
+    "cx": 300,
+    "cy": 200,
+    "min_x": 0,
+    "max_x": 600,
+    "min_y": 50,
+    "max_y": 350,
+    "w": 600,
+    "h": 300,
+    "ground_y": 0
+   },
+   "expect": {
+    "remove": [],
+    "replace": [],
+    "add": [
+     {
+      "ref": -1,
+      "data": "1,1,2,315,3,15,6,45"
+     },
+     {
+      "ref": -2,
+      "data": "1,8,2,345,3,15,6,135,57,1.20"
+     },
+     {
+      "ref": -3,
+      "data": "1,1,2,405,3,75,21,1004,128,2,129,0.5,6,45"
+     }
+    ],
+    "select": [
+     -1,
+     -2,
+     -3
+    ]
+   }
+  },
+  {
+   "name": "for_each_edit_swap",
+   "recipe": {
+    "id": "t",
+    "name": "Test",
+    "label": "Test",
+    "description": "",
+    "selection": "optional",
+    "color": "cyan",
+    "params": [],
+    "run": [
+     {
+      "do": "for_each",
+      "var": "o",
+      "body": [
+       {
+        "do": "edit",
+        "of": "o",
+        "props": {
+         "x": "o.y",
+         "y": "o.x"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "params": {},
+   "selection": [
+    {
+     "uid": 10,
+     "data": "1,1,2,15,3,15"
+    },
+    {
+     "uid": 11,
+     "data": "1,8,2,45,3,15,6,90,57,1.20"
+    },
+    {
+     "uid": 12,
+     "data": "1,1,2,105,3,75,21,1004,128,2,129,0.5"
+    }
+   ],
+   "view": {
+    "cx": 300,
+    "cy": 200,
+    "min_x": 0,
+    "max_x": 600,
+    "min_y": 50,
+    "max_y": 350,
+    "w": 600,
+    "h": 300,
+    "ground_y": 0
+   },
+   "expect": {
+    "remove": [],
+    "replace": [
+     {
+      "uid": 10,
+      "data": "1,1,2,15,3,15"
+     },
+     {
+      "uid": 11,
+      "data": "1,8,2,15,3,45,6,90,57,1.20"
+     },
+     {
+      "uid": 12,
+      "data": "1,1,2,75,3,105,21,1004,128,2,129,0.5"
+     }
+    ],
+    "add": [],
+    "select": [
+     10,
+     11,
+     12
+    ]
+   }
+  },
+  {
+   "name": "edit_unset_and_empty",
+   "recipe": {
+    "id": "t",
+    "name": "Test",
+    "label": "Test",
+    "description": "",
+    "selection": "optional",
+    "color": "cyan",
+    "params": [],
+    "run": [
+     {
+      "do": "for_each",
+      "var": "o",
+      "body": [
+       {
+        "do": "edit",
+        "of": "o",
+        "props": {
+         "57": "''",
+         "25": 3
+        },
+        "unset": [
+         "21",
+         "scale_x"
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "params": {},
+   "selection": [
+    {
+     "uid": 10,
+     "data": "1,1,2,15,3,15"
+    },
+    {
+     "uid": 11,
+     "data": "1,8,2,45,3,15,6,90,57,1.20"
+    },
+    {
+     "uid": 12,
+     "data": "1,1,2,105,3,75,21,1004,128,2,129,0.5"
+    }
+   ],
+   "view": {
+    "cx": 300,
+    "cy": 200,
+    "min_x": 0,
+    "max_x": 600,
+    "min_y": 50,
+    "max_y": 350,
+    "w": 600,
+    "h": 300,
+    "ground_y": 0
+   },
+   "expect": {
+    "remove": [],
+    "replace": [
+     {
+      "uid": 10,
+      "data": "1,1,2,15,3,15,25,3"
+     },
+     {
+      "uid": 11,
+      "data": "1,8,2,45,3,15,6,90,25,3"
+     },
+     {
+      "uid": 12,
+      "data": "1,1,2,105,3,75,129,0.5,25,3"
+     }
+    ],
+    "add": [],
+    "select": [
+     10,
+     11,
+     12
+    ]
+   }
+  },
+  {
+   "name": "delete_if",
+   "recipe": {
+    "id": "t",
+    "name": "Test",
+    "label": "Test",
+    "description": "",
+    "selection": "optional",
+    "color": "cyan",
+    "params": [],
+    "run": [
+     {
+      "do": "for_each",
+      "var": "o",
+      "body": [
+       {
+        "do": "if",
+        "cond": "o.id == 8",
+        "then": [
+         {
+          "do": "delete",
+          "of": "o"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "params": {},
+   "selection": [
+    {
+     "uid": 10,
+     "data": "1,1,2,15,3,15"
+    },
+    {
+     "uid": 11,
+     "data": "1,8,2,45,3,15,6,90,57,1.20"
+    },
+    {
+     "uid": 12,
+     "data": "1,1,2,105,3,75,21,1004,128,2,129,0.5"
+    }
+   ],
+   "view": {
+    "cx": 300,
+    "cy": 200,
+    "min_x": 0,
+    "max_x": 600,
+    "min_y": 50,
+    "max_y": 350,
+    "w": 600,
+    "h": 300,
+    "ground_y": 0
+   },
+   "expect": {
+    "remove": [
+     11
+    ],
+    "replace": [],
+    "add": [],
+    "select": []
+   }
+  },
+  {
+   "name": "sel_fields",
+   "recipe": {
+    "id": "t",
+    "name": "Test",
+    "label": "Test",
+    "description": "",
+    "selection": "optional",
+    "color": "cyan",
+    "params": [],
+    "run": [
+     {
+      "do": "add",
+      "props": {
+       "id": 1,
+       "x": "sel.cx",
+       "y": "sel.cy",
+       "6": "sel.count",
+       "32": "sel.w",
+       "128": "sel.h",
+       "129": "sel.min_x + sel.max_y"
+      }
+     }
+    ]
+   },
+   "params": {},
+   "selection": [
+    {
+     "uid": 10,
+     "data": "1,1,2,15,3,15"
+    },
+    {
+     "uid": 11,
+     "data": "1,8,2,45,3,15,6,90,57,1.20"
+    },
+    {
+     "uid": 12,
+     "data": "1,1,2,105,3,75,21,1004,128,2,129,0.5"
+    }
+   ],
+   "view": {
+    "cx": 300,
+    "cy": 200,
+    "min_x": 0,
+    "max_x": 600,
+    "min_y": 50,
+    "max_y": 350,
+    "w": 600,
+    "h": 300,
+    "ground_y": 0
+   },
+   "expect": {
+    "remove": [],
+    "replace": [],
+    "add": [
+     {
+      "ref": -1,
+      "data": "1,1,2,60,3,45,6,3,32,90,128,60,129,90"
+     }
+    ],
+    "select": [
+     -1
+    ]
+   }
+  },
+  {
+   "name": "sel_empty",
+   "recipe": {
+    "id": "t",
+    "name": "Test",
+    "label": "Test",
+    "description": "",
+    "selection": "optional",
+    "color": "cyan",
+    "params": [],
+    "run": [
+     {
+      "do": "add",
+      "props": {
+       "id": 1,
+       "x": "sel.cx",
+       "y": "sel.count"
+      }
+     }
+    ]
+   },
+   "params": {},
+   "selection": [],
+   "view": {
+    "cx": 300,
+    "cy": 200,
+    "min_x": 0,
+    "max_x": 600,
+    "min_y": 50,
+    "max_y": 350,
+    "w": 600,
+    "h": 300,
+    "ground_y": 0
+   },
+   "expect": {
+    "remove": [],
+    "replace": [],
+    "add": [
+     {
+      "ref": -1,
+      "data": "1,1,2,0,3,0"
+     }
+    ],
+    "select": [
+     -1
+    ]
+   }
+  },
+  {
+   "name": "view_fields",
+   "recipe": {
+    "id": "t",
+    "name": "Test",
+    "label": "Test",
+    "description": "",
+    "selection": "optional",
+    "color": "cyan",
+    "params": [],
+    "run": [
+     {
+      "do": "add",
+      "props": {
+       "id": 1,
+       "x": "view.cx",
+       "y": "view.ground_y + 15",
+       "6": "view.w"
+      }
+     }
+    ]
+   },
+   "params": {},
+   "selection": [],
+   "view": {
+    "cx": 300,
+    "cy": 200,
+    "min_x": 0,
+    "max_x": 600,
+    "min_y": 50,
+    "max_y": 350,
+    "w": 600,
+    "h": 300,
+    "ground_y": 0
+   },
+   "expect": {
+    "remove": [],
+    "replace": [],
+    "add": [
+     {
+      "ref": -1,
+      "data": "1,1,2,300,3,15,6,600"
+     }
+    ],
+    "select": [
+     -1
+    ]
+   }
+  },
+  {
+   "name": "groups_funcs",
+   "recipe": {
+    "id": "t",
+    "name": "Test",
+    "label": "Test",
+    "description": "",
+    "selection": "optional",
+    "color": "cyan",
+    "params": [],
+    "run": [
+     {
+      "do": "for_each",
+      "var": "o",
+      "body": [
+       {
+        "do": "edit",
+        "of": "o",
+        "props": {
+         "groups": "addgroup(removegroup(o.groups, 1), 7)",
+         "25": "ingroup(o.groups, 20)"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "params": {},
+   "selection": [
+    {
+     "uid": 10,
+     "data": "1,1,2,15,3,15"
+    },
+    {
+     "uid": 11,
+     "data": "1,8,2,45,3,15,6,90,57,1.20"
+    },
+    {
+     "uid": 12,
+     "data": "1,1,2,105,3,75,21,1004,128,2,129,0.5"
+    }
+   ],
+   "view": {
+    "cx": 300,
+    "cy": 200,
+    "min_x": 0,
+    "max_x": 600,
+    "min_y": 50,
+    "max_y": 350,
+    "w": 600,
+    "h": 300,
+    "ground_y": 0
+   },
+   "expect": {
+    "remove": [],
+    "replace": [
+     {
+      "uid": 10,
+      "data": "1,1,2,15,3,15,57,7,25,0"
+     },
+     {
+      "uid": 11,
+      "data": "1,8,2,45,3,15,6,90,57,20.7,25,1"
+     },
+     {
+      "uid": 12,
+      "data": "1,1,2,105,3,75,21,1004,128,2,129,0.5,57,7,25,0"
+     }
+    ],
+    "add": [],
+    "select": [
+     10,
+     11,
+     12
+    ]
+   }
+  },
+  {
+   "name": "raw_keys",
+   "recipe": {
+    "id": "t",
+    "name": "Test",
+    "label": "Test",
+    "description": "",
+    "selection": "optional",
+    "color": "cyan",
+    "params": [],
+    "run": [
+     {
+      "do": "for_each",
+      "var": "o",
+      "body": [
+       {
+        "do": "add",
+        "props": {
+         "id": 914,
+         "x": "o.n21",
+         "y": "o.n999",
+         "text": "'[' + o.k57 + '|' + o.k999 + ']'"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "params": {},
+   "selection": [
+    {
+     "uid": 10,
+     "data": "1,1,2,15,3,15"
+    },
+    {
+     "uid": 11,
+     "data": "1,8,2,45,3,15,6,90,57,1.20"
+    },
+    {
+     "uid": 12,
+     "data": "1,1,2,105,3,75,21,1004,128,2,129,0.5"
+    }
+   ],
+   "view": {
+    "cx": 300,
+    "cy": 200,
+    "min_x": 0,
+    "max_x": 600,
+    "min_y": 50,
+    "max_y": 350,
+    "w": 600,
+    "h": 300,
+    "ground_y": 0
+   },
+   "expect": {
+    "remove": [],
+    "replace": [],
+    "add": [
+     {
+      "ref": -1,
+      "data": "1,914,2,0,3,0,31,[|]"
+     },
+     {
+      "ref": -2,
+      "data": "1,914,2,0,3,0,31,[1.20|]"
+     },
+     {
+      "ref": -3,
+      "data": "1,914,2,1004,3,0,31,[|]"
+     }
+    ],
+    "select": [
+     -1,
+     -2,
+     -3
+    ]
+   }
+  },
+  {
+   "name": "alias_defaults",
+   "recipe": {
+    "id": "t",
+    "name": "Test",
+    "label": "Test",
+    "description": "",
+    "selection": "optional",
+    "color": "cyan",
+    "params": [],
+    "run": [
+     {
+      "do": "for_each",
+      "var": "o",
+      "body": [
+       {
+        "do": "add",
+        "props": {
+         "id": 1,
+         "x": "o.scale_x",
+         "y": "o.scale_y + o.scale",
+         "6": "o.rot",
+         "25": "o.flip_x"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "params": {},
+   "selection": [
+    {
+     "uid": 10,
+     "data": "1,1,2,15,3,15"
+    },
+    {
+     "uid": 11,
+     "data": "1,8,2,45,3,15,6,90,57,1.20"
+    },
+    {
+     "uid": 12,
+     "data": "1,1,2,105,3,75,21,1004,128,2,129,0.5"
+    }
+   ],
+   "view": {
+    "cx": 300,
+    "cy": 200,
+    "min_x": 0,
+    "max_x": 600,
+    "min_y": 50,
+    "max_y": 350,
+    "w": 600,
+    "h": 300,
+    "ground_y": 0
+   },
+   "expect": {
+    "remove": [],
+    "replace": [],
+    "add": [
+     {
+      "ref": -1,
+      "data": "1,1,2,1,3,2,6,0,25,0"
+     },
+     {
+      "ref": -2,
+      "data": "1,1,2,1,3,2,6,90,25,0"
+     },
+     {
+      "ref": -3,
+      "data": "1,1,2,2,3,1.5,6,0,25,0"
+     }
+    ],
+    "select": [
+     -1,
+     -2,
+     -3
+    ]
+   }
+  },
+  {
+   "name": "ternary_logic",
+   "recipe": {
+    "id": "t",
+    "name": "Test",
+    "label": "Test",
+    "description": "",
+    "selection": "optional",
+    "color": "cyan",
+    "params": [],
+    "run": [
+     {
+      "do": "repeat",
+      "count": 5,
+      "var": "i",
+      "body": [
+       {
+        "do": "add",
+        "props": {
+         "id": "i % 2 == 0 ? 1 : 8",
+         "x": "i*30",
+         "y": "(i > 1 && i < 4) || !i ? 100 : 0"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "params": {},
+   "selection": [],
+   "view": {
+    "cx": 300,
+    "cy": 200,
+    "min_x": 0,
+    "max_x": 600,
+    "min_y": 50,
+    "max_y": 350,
+    "w": 600,
+    "h": 300,
+    "ground_y": 0
+   },
+   "expect": {
+    "remove": [],
+    "replace": [],
+    "add": [
+     {
+      "ref": -1,
+      "data": "1,1,2,0,3,100"
+     },
+     {
+      "ref": -2,
+      "data": "1,8,2,30,3,0"
+     },
+     {
+      "ref": -3,
+      "data": "1,1,2,60,3,100"
+     },
+     {
+      "ref": -4,
+      "data": "1,8,2,90,3,100"
+     },
+     {
+      "ref": -5,
+      "data": "1,1,2,120,3,0"
+     }
+    ],
+    "select": [
+     -1,
+     -2,
+     -3,
+     -4,
+     -5
+    ]
+   }
+  },
+  {
+   "name": "comparisons_mixed",
+   "recipe": {
+    "id": "t",
+    "name": "Test",
+    "label": "Test",
+    "description": "",
+    "selection": "optional",
+    "color": "cyan",
+    "params": [],
+    "run": [
+     {
+      "do": "add",
+      "props": {
+       "id": 1,
+       "x": "('5' == 5) + ('' == 0) + ('a' == 0)*10 + ('abc' == 'abc')*100",
+       "y": "('10' > 9) + (2 >= 2) + (1 != 1)"
+      }
+     }
+    ]
+   },
+   "params": {},
+   "selection": [],
+   "view": {
+    "cx": 300,
+    "cy": 200,
+    "min_x": 0,
+    "max_x": 600,
+    "min_y": 50,
+    "max_y": 350,
+    "w": 600,
+    "h": 300,
+    "ground_y": 0
+   },
+   "expect": {
+    "remove": [],
+    "replace": [],
+    "add": [
+     {
+      "ref": -1,
+      "data": "1,1,2,102,3,2"
+     }
+    ],
+    "select": [
+     -1
+    ]
+   }
+  },
+  {
+   "name": "math_funcs",
+   "recipe": {
+    "id": "t",
+    "name": "Test",
+    "label": "Test",
+    "description": "",
+    "selection": "optional",
+    "color": "cyan",
+    "params": [],
+    "run": [
+     {
+      "do": "add",
+      "props": {
+       "id": 1,
+       "x": "round(2.5) + round(-2.5) + floor(-1.5) + ceil(1.2)",
+       "y": "abs(-3) + sqrt(16) + pow(2,10) + min(5,2,9) + max(1,7)",
+       "6": "round(deg(atan2(1,1)))",
+       "32": "round(sin(rad(30))*1000)/1000",
+       "128": "clamp(15, 0, 10) + lerp(0, 10, 0.25) + sign(-4) + int(-3.7)",
+       "129": "snap(47, 30) + hypot(3,4) + 7 % 3 + -7 % 3 + len('héllo')"
+      }
+     }
+    ]
+   },
+   "params": {},
+   "selection": [],
+   "view": {
+    "cx": 300,
+    "cy": 200,
+    "min_x": 0,
+    "max_x": 600,
+    "min_y": 50,
+    "max_y": 350,
+    "w": 600,
+    "h": 300,
+    "ground_y": 0
+   },
+   "expect": {
+    "remove": [],
+    "replace": [],
+    "add": [
+     {
+      "ref": -1,
+      "data": "1,1,2,1,3,1040,6,45,32,0.5,128,8.5,129,71"
+     }
+    ],
+    "select": [
+     -1
+    ]
+   }
+  },
+  {
+   "name": "set_vars",
+   "recipe": {
+    "id": "t",
+    "name": "Test",
+    "label": "Test",
+    "description": "",
+    "selection": "optional",
+    "color": "cyan",
+    "params": [],
+    "run": [
+     {
+      "do": "set",
+      "var": "a",
+      "value": 5
+     },
+     {
+      "do": "set",
+      "var": "a",
+      "value": "a*2"
+     },
+     {
+      "do": "set",
+      "var": "s",
+      "value": "'g' + a"
+     },
+     {
+      "do": "add",
+      "props": {
+       "id": 1,
+       "x": "a",
+       "y": 0,
+       "text": "s"
+      }
+     }
+    ]
+   },
+   "params": {},
+   "selection": [],
+   "view": {
+    "cx": 300,
+    "cy": 200,
+    "min_x": 0,
+    "max_x": 600,
+    "min_y": 50,
+    "max_y": 350,
+    "w": 600,
+    "h": 300,
+    "ground_y": 0
+   },
+   "expect": {
+    "remove": [],
+    "replace": [],
+    "add": [
+     {
+      "ref": -1,
+      "data": "1,1,2,10,3,0,31,g10"
+     }
+    ],
+    "select": [
+     -1
+    ]
+   }
+  },
+  {
+   "name": "add_var_then_edit",
+   "recipe": {
+    "id": "t",
+    "name": "Test",
+    "label": "Test",
+    "description": "",
+    "selection": "optional",
+    "color": "cyan",
+    "params": [],
+    "run": [
+     {
+      "do": "add",
+      "var": "n",
+      "props": {
+       "id": 1,
+       "x": 0,
+       "y": 0
+      }
+     },
+     {
+      "do": "edit",
+      "of": "n",
+      "props": {
+       "x": "n.x + 60",
+       "groups": "'3'"
+      }
+     },
+     {
+      "do": "copy",
+      "of": "n",
+      "var": "m",
+      "props": {
+       "y": 30
+      }
+     },
+     {
+      "do": "delete",
+      "of": "n"
+     }
+    ]
+   },
+   "params": {},
+   "selection": [],
+   "view": {
+    "cx": 300,
+    "cy": 200,
+    "min_x": 0,
+    "max_x": 600,
+    "min_y": 50,
+    "max_y": 350,
+    "w": 600,
+    "h": 300,
+    "ground_y": 0
+   },
+   "expect": {
+    "remove": [],
+    "replace": [],
+    "add": [
+     {
+      "ref": -2,
+      "data": "1,1,2,60,3,30,57,3"
+     }
+    ],
+    "select": [
+     -2
+    ]
+   }
+  },
+  {
+   "name": "nested_loops",
+   "recipe": {
+    "id": "t",
+    "name": "Test",
+    "label": "Test",
+    "description": "",
+    "selection": "optional",
+    "color": "cyan",
+    "params": [],
+    "run": [
+     {
+      "do": "repeat",
+      "count": 3,
+      "var": "r",
+      "body": [
+       {
+        "do": "repeat",
+        "count": "r+1",
+        "var": "c",
+        "body": [
+         {
+          "do": "add",
+          "props": {
+           "id": 1,
+           "x": "15 + 30*c",
+           "y": "15 + 30*r"
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "params": {},
+   "selection": [],
+   "view": {
+    "cx": 300,
+    "cy": 200,
+    "min_x": 0,
+    "max_x": 600,
+    "min_y": 50,
+    "max_y": 350,
+    "w": 600,
+    "h": 300,
+    "ground_y": 0
+   },
+   "expect": {
+    "remove": [],
+    "replace": [],
+    "add": [
+     {
+      "ref": -1,
+      "data": "1,1,2,15,3,15"
+     },
+     {
+      "ref": -2,
+      "data": "1,1,2,15,3,45"
+     },
+     {
+      "ref": -3,
+      "data": "1,1,2,45,3,45"
+     },
+     {
+      "ref": -4,
+      "data": "1,1,2,15,3,75"
+     },
+     {
+      "ref": -5,
+      "data": "1,1,2,45,3,75"
+     },
+     {
+      "ref": -6,
+      "data": "1,1,2,75,3,75"
+     }
+    ],
+    "select": [
+     -1,
+     -2,
+     -3,
+     -4,
+     -5,
+     -6
+    ]
+   }
+  },
+  {
+   "name": "bool_literals",
+   "recipe": {
+    "id": "t",
+    "name": "Test",
+    "label": "Test",
+    "description": "",
+    "selection": "optional",
+    "color": "cyan",
+    "params": [],
+    "run": [
+     {
+      "do": "add",
+      "props": {
+       "id": 1,
+       "x": 0,
+       "y": 0,
+       "flip_x": true,
+       "flip_y": false,
+       "11": "true"
+      }
+     }
+    ]
+   },
+   "params": {},
+   "selection": [],
+   "view": {
+    "cx": 300,
+    "cy": 200,
+    "min_x": 0,
+    "max_x": 600,
+    "min_y": 50,
+    "max_y": 350,
+    "w": 600,
+    "h": 300,
+    "ground_y": 0
+   },
+   "expect": {
+    "remove": [],
+    "replace": [],
+    "add": [
+     {
+      "ref": -1,
+      "data": "1,1,2,0,3,0,4,1,5,0,11,1"
+     }
+    ],
+    "select": [
+     -1
+    ]
+   }
+  },
+  {
+   "name": "string_escape",
+   "recipe": {
+    "id": "t",
+    "name": "Test",
+    "label": "Test",
+    "description": "",
+    "selection": "optional",
+    "color": "cyan",
+    "params": [],
+    "run": [
+     {
+      "do": "add",
+      "props": {
+       "id": 914,
+       "x": 0,
+       "y": 0,
+       "text": "'it\\'s' + ' ' + 'a\\\\b'"
+      }
+     }
+    ]
+   },
+   "params": {},
+   "selection": [],
+   "view": {
+    "cx": 300,
+    "cy": 200,
+    "min_x": 0,
+    "max_x": 600,
+    "min_y": 50,
+    "max_y": 350,
+    "w": 600,
+    "h": 300,
+    "ground_y": 0
+   },
+   "expect": {
+    "remove": [],
+    "replace": [],
+    "add": [
+     {
+      "ref": -1,
+      "data": "1,914,2,0,3,0,31,it's a\\b"
+     }
+    ],
+    "select": [
+     -1
+    ]
+   }
+  },
+  {
+   "name": "delete_then_skip",
+   "recipe": {
+    "id": "t",
+    "name": "Test",
+    "label": "Test",
+    "description": "",
+    "selection": "optional",
+    "color": "cyan",
+    "params": [],
+    "run": [
+     {
+      "do": "for_each",
+      "var": "o",
+      "body": [
+       {
+        "do": "delete",
+        "of": "o"
+       }
+      ]
+     },
+     {
+      "do": "for_each",
+      "var": "o",
+      "body": [
+       {
+        "do": "copy",
+        "of": "o"
+       }
+      ]
+     }
+    ]
+   },
+   "params": {},
+   "selection": [
+    {
+     "uid": 10,
+     "data": "1,1,2,15,3,15"
+    },
+    {
+     "uid": 11,
+     "data": "1,8,2,45,3,15,6,90,57,1.20"
+    },
+    {
+     "uid": 12,
+     "data": "1,1,2,105,3,75,21,1004,128,2,129,0.5"
+    }
+   ],
+   "view": {
+    "cx": 300,
+    "cy": 200,
+    "min_x": 0,
+    "max_x": 600,
+    "min_y": 50,
+    "max_y": 350,
+    "w": 600,
+    "h": 300,
+    "ground_y": 0
+   },
+   "expect": {
+    "remove": [
+     10,
+     11,
+     12
+    ],
+    "replace": [],
+    "add": [],
+    "select": []
+   }
+  },
+  {
+   "name": "err_div_zero",
+   "recipe": {
+    "id": "t",
+    "name": "Test",
+    "label": "Test",
+    "description": "",
+    "selection": "optional",
+    "color": "cyan",
+    "params": [],
+    "run": [
+     {
+      "do": "add",
+      "props": {
+       "id": 1,
+       "x": "1/0",
+       "y": 0
+      }
+     }
+    ]
+   },
+   "params": {},
+   "selection": [],
+   "view": {
+    "cx": 300,
+    "cy": 200,
+    "min_x": 0,
+    "max_x": 600,
+    "min_y": 50,
+    "max_y": 350,
+    "w": 600,
+    "h": 300,
+    "ground_y": 0
+   },
+   "expect_error": "division by zero"
+  },
+  {
+   "name": "err_unknown_var",
+   "recipe": {
+    "id": "t",
+    "name": "Test",
+    "label": "Test",
+    "description": "",
+    "selection": "optional",
+    "color": "cyan",
+    "params": [],
+    "run": [
+     {
+      "do": "add",
+      "props": {
+       "id": 1,
+       "x": "foo",
+       "y": 0
+      }
+     }
+    ]
+   },
+   "params": {},
+   "selection": [],
+   "view": {
+    "cx": 300,
+    "cy": 200,
+    "min_x": 0,
+    "max_x": 600,
+    "min_y": 50,
+    "max_y": 350,
+    "w": 600,
+    "h": 300,
+    "ground_y": 0
+   },
+   "expect_error": "unknown variable 'foo'"
+  },
+  {
+   "name": "err_required_sel",
+   "recipe": {
+    "id": "t",
+    "name": "Test",
+    "label": "Test",
+    "description": "",
+    "selection": "required",
+    "color": "cyan",
+    "params": [],
+    "run": [
+     {
+      "do": "add",
+      "props": {
+       "id": 1,
+       "x": 0,
+       "y": 0
+      }
+     }
+    ]
+   },
+   "params": {},
+   "selection": [],
+   "view": {
+    "cx": 300,
+    "cy": 200,
+    "min_x": 0,
+    "max_x": 600,
+    "min_y": 50,
+    "max_y": 350,
+    "w": 600,
+    "h": 300,
+    "ground_y": 0
+   },
+   "expect_error": "select some objects first"
+  },
+  {
+   "name": "err_not_number",
+   "recipe": {
+    "id": "t",
+    "name": "Test",
+    "label": "Test",
+    "description": "",
+    "selection": "optional",
+    "color": "cyan",
+    "params": [],
+    "run": [
+     {
+      "do": "add",
+      "props": {
+       "id": 1,
+       "x": "'abc' * 2",
+       "y": 0
+      }
+     }
+    ]
+   },
+   "params": {},
+   "selection": [],
+   "view": {
+    "cx": 300,
+    "cy": 200,
+    "min_x": 0,
+    "max_x": 600,
+    "min_y": 50,
+    "max_y": 350,
+    "w": 600,
+    "h": 300,
+    "ground_y": 0
+   },
+   "expect_error": "'abc' is not a number"
+  },
+  {
+   "name": "err_repeat_big",
+   "recipe": {
+    "id": "t",
+    "name": "Test",
+    "label": "Test",
+    "description": "",
+    "selection": "optional",
+    "color": "cyan",
+    "params": [],
+    "run": [
+     {
+      "do": "repeat",
+      "count": 200000,
+      "body": []
+     }
+    ]
+   },
+   "params": {},
+   "selection": [],
+   "view": {
+    "cx": 300,
+    "cy": 200,
+    "min_x": 0,
+    "max_x": 600,
+    "min_y": 50,
+    "max_y": 350,
+    "w": 600,
+    "h": 300,
+    "ground_y": 0
+   },
+   "expect_error": "is too large"
+  },
+  {
+   "name": "err_deleted_edit",
+   "recipe": {
+    "id": "t",
+    "name": "Test",
+    "label": "Test",
+    "description": "",
+    "selection": "optional",
+    "color": "cyan",
+    "params": [],
+    "run": [
+     {
+      "do": "for_each",
+      "var": "o",
+      "body": [
+       {
+        "do": "delete",
+        "of": "o"
+       },
+       {
+        "do": "edit",
+        "of": "o",
+        "props": {
+         "x": 1
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "params": {},
+   "selection": [
+    {
+     "uid": 10,
+     "data": "1,1,2,15,3,15"
+    },
+    {
+     "uid": 11,
+     "data": "1,8,2,45,3,15,6,90,57,1.20"
+    },
+    {
+     "uid": 12,
+     "data": "1,1,2,105,3,75,21,1004,128,2,129,0.5"
+    }
+   ],
+   "view": {
+    "cx": 300,
+    "cy": 200,
+    "min_x": 0,
+    "max_x": 600,
+    "min_y": 50,
+    "max_y": 350,
+    "w": 600,
+    "h": 300,
+    "ground_y": 0
+   },
+   "expect_error": "was already deleted"
+  },
+  {
+   "name": "err_obj_member_on_num",
+   "recipe": {
+    "id": "t",
+    "name": "Test",
+    "label": "Test",
+    "description": "",
+    "selection": "optional",
+    "color": "cyan",
+    "params": [],
+    "run": [
+     {
+      "do": "set",
+      "var": "a",
+      "value": 1
+     },
+     {
+      "do": "add",
+      "props": {
+       "id": 1,
+       "x": "a.x",
+       "y": 0
+      }
+     }
+    ]
+   },
+   "params": {},
+   "selection": [],
+   "view": {
+    "cx": 300,
+    "cy": 200,
+    "min_x": 0,
+    "max_x": 600,
+    "min_y": 50,
+    "max_y": 350,
+    "w": 600,
+    "h": 300,
+    "ground_y": 0
+   },
+   "expect_error": "isn't an object"
+  },
+  {
+   "name": "err_max_new",
+   "recipe": {
+    "id": "t",
+    "name": "Test",
+    "label": "Test",
+    "description": "",
+    "selection": "optional",
+    "color": "cyan",
+    "params": [],
+    "run": [
+     {
+      "do": "repeat",
+      "count": 30,
+      "body": [
+       {
+        "do": "add",
+        "props": {
+         "id": 1,
+         "x": 0,
+         "y": 0
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "params": {},
+   "selection": [],
+   "view": {
+    "cx": 300,
+    "cy": 200,
+    "min_x": 0,
+    "max_x": 600,
+    "min_y": 50,
+    "max_y": 350,
+    "w": 600,
+    "h": 300,
+    "ground_y": 0
+   },
+   "limits": {
+    "max_new": 25
+   },
+   "expect_error": "more than 25 objects"
+  }
+ ],
+ "validation": [
+  {
+   "name": "bad_id",
+   "recipe": {
+    "id": "Bad Id",
+    "name": "x",
+    "run": [
+     {
+      "do": "add",
+      "props": {
+       "id": 1
+      }
+     }
+    ]
+   },
+   "expect_error": "id must be"
+  },
+  {
+   "name": "no_run",
+   "recipe": {
+    "id": "a",
+    "name": "x",
+    "run": []
+   },
+   "expect_error": "run must be"
+  },
+  {
+   "name": "unknown_action",
+   "recipe": {
+    "id": "a",
+    "name": "x",
+    "run": [
+     {
+      "do": "explode"
+     }
+    ]
+   },
+   "expect_error": "unknown action"
+  },
+  {
+   "name": "add_needs_id",
+   "recipe": {
+    "id": "a",
+    "name": "x",
+    "run": [
+     {
+      "do": "add",
+      "props": {
+       "x": 1
+      }
+     }
+    ]
+   },
+   "expect_error": "add needs an \"id\""
+  },
+  {
+   "name": "bad_expr",
+   "recipe": {
+    "id": "a",
+    "name": "x",
+    "run": [
+     {
+      "do": "add",
+      "props": {
+       "id": "1 +",
+       "x": 0
+      }
+     }
+    ]
+   },
+   "expect_error": "unexpected end of expression"
+  },
+  {
+   "name": "bad_func",
+   "recipe": {
+    "id": "a",
+    "name": "x",
+    "run": [
+     {
+      "do": "add",
+      "props": {
+       "id": "boom(1)"
+      }
+     }
+    ]
+   },
+   "expect_error": "unknown function 'boom'"
+  },
+  {
+   "name": "bad_arity",
+   "recipe": {
+    "id": "a",
+    "name": "x",
+    "run": [
+     {
+      "do": "add",
+      "props": {
+       "id": "pow(1)"
+      }
+     }
+    ]
+   },
+   "expect_error": "pow() takes 2"
+  },
+  {
+   "name": "reserved_var",
+   "recipe": {
+    "id": "a",
+    "name": "x",
+    "run": [
+     {
+      "do": "set",
+      "var": "sel",
+      "value": 1
+     }
+    ]
+   },
+   "expect_error": "reserved name"
+  },
+  {
+   "name": "bad_prop",
+   "recipe": {
+    "id": "a",
+    "name": "x",
+    "run": [
+     {
+      "do": "add",
+      "props": {
+       "id": 1,
+       "wibble": 2
+      }
+     }
+    ]
+   },
+   "expect_error": "unknown property 'wibble'"
+  },
+  {
+   "name": "long_label",
+   "recipe": {
+    "id": "a",
+    "name": "x",
+    "label": "this label is way too long",
+    "run": [
+     {
+      "do": "add",
+      "props": {
+       "id": 1
+      }
+     }
+    ]
+   },
+   "expect_error": "label"
+  },
+  {
+   "name": "bad_param_type",
+   "recipe": {
+    "id": "a",
+    "name": "x",
+    "params": [
+     {
+      "id": "p",
+      "type": "color"
+     }
+    ],
+    "run": [
+     {
+      "do": "add",
+      "props": {
+       "id": 1
+      }
+     }
+    ]
+   },
+   "expect_error": "type must be"
+  },
+  {
+   "name": "ok_minimal",
+   "recipe": {
+    "id": "ok-1",
+    "name": "Fine",
+    "run": [
+     {
+      "do": "add",
+      "props": {
+       "id": 1
+      }
+     }
+    ]
+   },
+   "expect_error": null
+  }
+ ]
+}

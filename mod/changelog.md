@@ -1,3 +1,7 @@
+# v2.3.0
+- Effort button in the chat: pick how much effort Claude puts into your next messages.
+- The message box is two lines tall and keeps its text size; long messages scroll instead of shrinking. Enter still sends.
+
 # v2.2.0
 - Updates install themselves: the helper downloads new versions of the mod and itself from your repo's Latest build release (no zips). Restart GD when it tells you to.
 

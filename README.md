@@ -67,7 +67,7 @@ So after a change is pushed: wait for the build to go green, then restart GD (an
 - If you playtest while Claude is working, it waits until you stop.
 - The conversation carries on until you press **New** in the chat.
 - **Stop** cancels a reply in progress (what Claude already changed stays, and Undo Claude can remove it).
-- **Effort** (mod settings) sets how hard Claude works: Low is quick, Max plans, builds in passes and keeps checking and polishing. Higher effort takes longer and uses more of your plan's usage. It also gives Claude more steps and time before the helper stops it.
+- **Effort** (the button in the chat, or the mod settings) sets how hard Claude works: Low is quick, Max plans, builds in passes and keeps checking and polishing. Higher effort takes longer and uses more of your plan's usage. It also gives Claude more steps and time before the helper stops it.
 - **Claude's camera** (mod settings): *Editor view* photographs the editor's own drawing in preview mode, so color triggers, glow and copy colors look like they do in the game at that spot. It briefly points the editor camera at the area inside a single frame and puts it back, so you shouldn't see anything. If it ever causes flicker or wrong colors in your editor, switch to *Copies*. You can also ask Claude to "take a compare picture" to see both drawings side by side.
 - Pictures use up your Claude usage faster than text. A big decoration job with several looks at the level can use a noticeable part of your plan's limit.
 

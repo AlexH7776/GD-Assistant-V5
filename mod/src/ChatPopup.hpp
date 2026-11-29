@@ -17,6 +17,8 @@ protected:
     void onSend();
     void onAttach();
     void onUndo();
+    void onEffort();
+    void onInputChanged(std::string const& value);
     ~ChatPopup() override;
 
     geode::ScrollLayer* m_scroll = nullptr;
@@ -26,6 +28,9 @@ protected:
     CCMenuItemSpriteExtra* m_stopBtn = nullptr;
     CCMenuItemSpriteExtra* m_attachBtn = nullptr;
     CCMenuItemSpriteExtra* m_undoBtn = nullptr;
+    CCMenuItemSpriteExtra* m_effortBtn = nullptr;
+    std::string m_lastInput;
+    float m_attachMaxW = 100.f;
     CCMenuItemSpriteExtra* m_gotoBtn = nullptr;
     CCMenuItemSpriteExtra* m_clearAttachBtn = nullptr;
     cocos2d::CCLabelBMFont* m_attachLabel = nullptr;

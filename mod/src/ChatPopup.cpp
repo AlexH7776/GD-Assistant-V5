@@ -16,13 +16,14 @@ using namespace geode::prelude;
 namespace cgd {
 
 static constexpr float POPUP_W = 440.f;
-static constexpr float POPUP_H = 300.f;
+static constexpr float POPUP_H = 312.f;
 static constexpr float LIST_X = 12.f;
-static constexpr float LIST_Y = 76.f;
+static constexpr float LIST_Y = 86.f;
 static constexpr float LIST_W = 416.f;
-static constexpr float LIST_H = 186.f;
-static constexpr float ROW_Y = 61.f;    // Undo / Go to / attachments
-static constexpr float INPUT_Y = 28.f;
+static constexpr float LIST_H = 188.f;
+static constexpr float ROW_Y = 71.f;    // Effort / attachments / Go to / Undo
+static constexpr float INPUT_Y = 33.f;
+static constexpr float INPUT_H = 46.f;  // two lines; longer messages scroll instead of shrinking
 static constexpr float INPUT_X = 76.f;  // left edge of the text box
 static constexpr float INPUT_W = POPUP_W - INPUT_X - 96.f;
 static constexpr size_t MAX_IMAGE_BYTES = 20 * 1024 * 1024;
@@ -130,13 +131,17 @@ bool ChatPopup::initChat() {
     m_mainLayer->addChild(m_scroll);
 
     // action row: attachments (left), Go to + Undo Claude (right)
+    m_effortBtn = smallButton("Effort: Default", "GJ_button_04.png", .45f, [this](auto) { this->onEffort(); });
+    m_effortBtn->setPosition({LIST_X + 48.f, ROW_Y});
+    m_buttonMenu->addChild(m_effortBtn);
+
     m_clearAttachBtn = smallButton("x", "GJ_button_06.png", .45f, [](auto) { Session::get().clearAttachments(); });
-    m_clearAttachBtn->setPosition({LIST_X + 10.f, ROW_Y});
+    m_clearAttachBtn->setPosition({LIST_X + 108.f, ROW_Y});
     m_buttonMenu->addChild(m_clearAttachBtn);
 
     m_attachLabel = CCLabelBMFont::create("", "chatFont.fnt");
     m_attachLabel->setAnchorPoint({0.f, .5f});
-    m_attachLabel->setPosition({LIST_X + 24.f, ROW_Y});
+    m_attachLabel->setPosition({LIST_X + 122.f, ROW_Y});
     m_attachLabel->setColor({200, 230, 255});
     m_mainLayer->addChild(m_attachLabel, 5);
 
@@ -153,11 +158,16 @@ bool ChatPopup::initChat() {
     m_attachBtn->setPosition({LIST_X + 30.f, INPUT_Y});
     m_buttonMenu->addChild(m_attachBtn);
 
-    m_input = TextInput::create(INPUT_W, "Ask Claude to build or change something...", "chatFont.fnt");
+    // Two wrapped lines at a fixed, readable size; longer text scrolls inside
+    // the box instead of shrinking. Enter sends (a multiline box would insert a
+    // line break, so a typed line break is turned into "send").
+    m_input = TextInput::createMultiline({INPUT_W, INPUT_H}, "Ask Claude to build or change something...", "chatFont.fnt");
     m_input->setCommonFilter(CommonFilter::Text);
     m_input->setMaxCharCount(4000);
+    m_input->setWrap(true);
+    m_input->setOverflowMode(TextInput::OverflowMode::Clip);
     m_input->setPosition({INPUT_X + INPUT_W / 2.f, INPUT_Y});
-    m_input->setEnterCallback([this](std::string const&) { this->onSend(); });
+    m_input->setCallback([this](std::string const& value) { this->onInputChanged(value); });
     m_mainLayer->addChild(m_input);
 
     m_sendBtn = smallButton("Send", "GJ_button_01.png", .75f, [this](auto) { this->onSend(); });
@@ -185,12 +195,35 @@ bool ChatPopup::initChat() {
     return true;
 }
 
+void ChatPopup::onInputChanged(std::string const& value) {
+    std::string before = std::move(m_lastInput);
+    m_lastInput = value;
+    if (value.find('\n') == std::string::npos) return;
+    // A single typed line break is Enter: send. Pasted line breaks become spaces.
+    bool enter = value.size() == before.size() + 1;
+    // Change the text after the input has finished handling the key.
+    Loader::get()->queueInMainThread([self = Ref(this), enter] {
+        if (!self->getParent()) return;
+        std::string text = self->m_input->getString();
+        if (enter) {
+            if (auto nl = text.find('\n'); nl != std::string::npos) text.erase(nl, 1);
+        }
+        for (auto& c : text) {
+            if (c == '\n' || c == '\r') c = ' ';
+        }
+        self->m_lastInput = text;
+        self->m_input->setString(text);
+        if (enter) self->onSend();
+    });
+}
+
 void ChatPopup::onSend() {
     auto& s = Session::get();
     if (s.busy()) return;
     auto text = m_input->getString();
     if (text.find_first_not_of(" \n") == std::string::npos && s.attachments().empty()) return;
     m_input->setString("");
+    m_lastInput.clear();
     s.send(text);
 }
 
@@ -244,6 +277,70 @@ void ChatPopup::onAttach() {
     });
 }
 
+// ---------------------------------------------------------------------------
+// Effort picker. Changes the mod's "Effort" setting, so the choice sticks for
+// the next messages until it's changed again (here or in the mod settings).
+
+namespace {
+struct EffortLevel {
+    char const* name;
+    char const* blurb;
+};
+constexpr EffortLevel EFFORTS[] = {
+    {"Default", "Claude Code's normal amount of effort."},
+    {"Low", "Quick: does what you asked with little checking."},
+    {"Medium", "Looks before and after and fixes obvious problems."},
+    {"High", "Careful: checks its work and fixes what's off."},
+    {"Extra high", "Plans, builds in passes and checks each one."},
+    {"Max", "Keeps polishing until it can't improve it. Slowest, uses the most of your plan."},
+};
+constexpr float EFFORT_W = 330.f;
+constexpr float EFFORT_H = 236.f;
+
+class EffortPopup : public geode::Popup {
+    geode::Function<void()> m_onPick;
+
+    bool initEffort(geode::Function<void()> onPick) {
+        if (!Popup::init(EFFORT_W, EFFORT_H)) return false;
+        m_onPick = std::move(onPick);
+        this->setTitle("Effort");
+        auto current = Mod::get()->getSettingValue<std::string>("effort");
+        float y = EFFORT_H - 52.f;
+        for (auto const& level : EFFORTS) {
+            bool on = current == level.name;
+            std::string name = level.name;
+            auto btn = smallButton(level.name, on ? "GJ_button_01.png" : "GJ_button_04.png", .5f, [this, name](auto) {
+                Mod::get()->setSettingValue<std::string>("effort", name);
+                if (m_onPick) m_onPick();
+                this->onClose(nullptr);
+            });
+            btn->setPosition({62.f, y});
+            m_buttonMenu->addChild(btn);
+            auto blurb = wrappedText(level.blurb, "chatFont.fnt", .45f, EFFORT_W - 130.f, on ? ccColor3B{150, 255, 150} : ccColor3B{235, 235, 235});
+            blurb->setPosition({114.f, y + blurb->getContentHeight() / 2.f});
+            m_mainLayer->addChild(blurb);
+            y -= 30.f;
+        }
+        return true;
+    }
+
+public:
+    static EffortPopup* create(geode::Function<void()> onPick) {
+        auto p = new EffortPopup();
+        if (p->initEffort(std::move(onPick))) {
+            p->autorelease();
+            return p;
+        }
+        delete p;
+        return nullptr;
+    }
+};
+} // namespace
+
+void ChatPopup::onEffort() {
+    if (auto p = EffortPopup::create([self = Ref(this)] { if (self->getParent()) self->refresh(); })) p->show();
+}
+
 void ChatPopup::onUndo() {
     auto& s = Session::get();
     if (!s.canUndo()) {
@@ -275,6 +372,21 @@ void ChatPopup::refresh() {
             spr->setOpacity(on ? 255 : 170);
         }
     };
+    {
+        auto effort = Mod::get()->getSettingValue<std::string>("effort");
+        if (effort.empty()) effort = "Default";
+        if (auto spr = typeinfo_cast<ButtonSprite*>(m_effortBtn->getNormalImage())) {
+            spr->setString(("Effort: " + effort).c_str());
+            m_effortBtn->setContentSize(spr->getScaledContentSize());
+            spr->setPosition(m_effortBtn->getContentSize() / 2.f);
+        }
+        // keep the button's left edge in place; the attachment info follows it
+        float w = m_effortBtn->getContentWidth();
+        m_effortBtn->setPosition({LIST_X + 2.f + w / 2.f, ROW_Y});
+        m_clearAttachBtn->setPosition({LIST_X + w + 16.f, ROW_Y});
+        m_attachLabel->setPosition({LIST_X + w + 30.f, ROW_Y});
+        m_attachMaxW = std::max(40.f, POPUP_W - 190.f - (LIST_X + w + 30.f));
+    }
     dim(m_undoBtn, s.canUndo());
     dim(m_gotoBtn, s.hasWorkArea());
     dim(m_attachBtn, !busy && s.attachments().size() < Session::MAX_ATTACHMENTS);
@@ -291,7 +403,7 @@ void ChatPopup::refresh() {
             if (!names.empty()) names += ", ";
             names += a.name;
         }
-        fitLabel(m_attachLabel, displayText(fmt::format("Image{}: {}", atts.size() == 1 ? "" : "s", names)), .5f, POPUP_W - 220.f);
+        fitLabel(m_attachLabel, displayText(fmt::format("Image{}: {}", atts.size() == 1 ? "" : "s", names)), .5f, m_attachMaxW);
     }
 
     fitLabel(m_statusLabel, busy ? std::string("Claude is working...") : s.status(), .55f, 150.f);

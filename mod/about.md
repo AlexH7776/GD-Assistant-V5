@@ -14,5 +14,5 @@ This mod needs the **Build Assistant helper** running on the same PC. The helper
 - Press **Image** to attach an art-style reference for Claude to take inspiration from.
 - **Undo Claude** reverts Claude's last reply (its edits aren't on the editor's normal undo list). **Go to** jumps to where Claude last worked.
 - If you playtest while Claude works, it waits until you stop.
-- In the mod settings, **Effort** sets how hard Claude works on each request, and **Claude's camera** picks how it takes pictures.
+- The chat's **Effort** button sets how hard Claude works on your messages. **Claude's camera** (mod settings) picks how it takes pictures.
 - Saved tools appear on the **last pages of the Edit tab** and in the chat's **Tools** list.

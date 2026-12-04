@@ -1,3 +1,6 @@
+# v2.6.1
+- Tool buttons by Copy/Paste and buttons added by Claude's UI rules now hide during playtest, like the editor's own buttons.
+
 # v2.6.0
 - Claude can customize the editor's interface live, with no mod update: move, resize, recolor or hide buttons and menus, and add new buttons (round or square, running tools or pressing other buttons), labels and panels. Changes are saved and come back every time the editor opens.
 - Claude can take screenshots of the editor UI and read its layout, so it can place things precisely.

@@ -55,6 +55,13 @@ class $modify(AssistantEditorUI, EditorUI) {
         if (ready) (void)uirules::apply(this);
     }
 
+    // Playtest hides the editor's buttons one by one; hide ours with them.
+    void showUI(bool show) {
+        EditorUI::showUI(show);
+        for (auto& b : m_fields->sideButtons) b->setVisible(show);
+        uirules::setShown(show);
+    }
+
     void addChatButton() {
         CCNode* spr = nullptr;
         if (auto icon = CircleButtonSprite::createWithSprite("chat-icon.png"_spr, 1.f, CircleBaseColor::DarkPurple, CircleBaseSize::Small)) {

@@ -44,4 +44,7 @@ void unapply(EditorUI* ui);
 // unapply(), then applies all rules. Returns the report.
 matjson::Value apply(EditorUI* ui);
 
+// The editor hid/showed its UI (playtest): hide/show the nodes rules added too.
+void setShown(bool shown);
+
 } // namespace cgd::uirules

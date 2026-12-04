@@ -282,6 +282,7 @@ struct State {
     std::set<CCNode*> addedSet;
     Ref<CCNode> holder;
     matjson::Value report = matjson::Value::array();
+    bool shown = true; // false while the editor hides its UI (playtest)
 };
 } // namespace
 
@@ -384,6 +385,7 @@ void reset() {
     st.addedSet.clear();
     st.holder = nullptr;
     st.report = matjson::Value::array();
+    st.shown = true;
 }
 
 void unapply(EditorUI* ui) {
@@ -805,8 +807,20 @@ matjson::Value apply(EditorUI* ui) {
         p->updateLayout();
     }
     for (auto const& [node, r] : placed) applyPosition(node, *r);
+    if (!st.shown) setShown(false);
     st.report = matjson::Value(std::move(problems));
     return st.report;
+}
+
+void setShown(bool shown) {
+    auto& st = state();
+    st.shown = shown;
+    // Top-level added nodes only (buttons inside an added menu follow it).
+    for (auto& n : st.added) {
+        auto p = n->getParent();
+        if (p && isAdded(p)) continue;
+        n->setVisible(shown);
+    }
 }
 
 } // namespace cgd::uirules

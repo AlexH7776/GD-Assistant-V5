@@ -113,8 +113,10 @@ class Dev:
                 os.makedirs(os.path.dirname(self.dir), exist_ok=True)
                 self.log(f"Cloning {url} for source changes...")
                 _run(["git", "clone", "--branch", self.branch, url, self.dir], timeout=600)
+                self._identity()
                 self.synced_for = job_id
                 return
+            self._identity()
             if job_id and self.synced_for == job_id:
                 return
             # start of a message: catch up with GitHub, unless there's unpublished work
@@ -134,6 +136,11 @@ class Dev:
             self._ensure_sdk()
         except Exception as e:  # noqa: BLE001
             self.log(f"(Couldn't prepare the source code copy yet: {str(e)[:200]})")
+
+    def _identity(self) -> None:
+        # commits and rebases need a name even if Git was never set up on this PC
+        self._git("config", "user.name", "Build Assistant (Claude)")
+        self._git("config", "user.email", "build-assistant@users.noreply.github.com")
 
     def _git(self, *args: str, timeout: int = GIT_TIMEOUT) -> str:
         return _run(["git", "-C", self.dir, *args], timeout=timeout)

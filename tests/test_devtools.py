@@ -9,11 +9,17 @@ import devtools  # noqa: E402
 
 
 def git(*args, cwd=None):
-    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout
+    return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", *args],
+                          cwd=cwd, check=True, capture_output=True, text=True).stdout
 
 
 def main():
     root = tempfile.mkdtemp()
+    # like a PC where Git was never set up: no global name/email
+    empty = os.path.join(root, "empty-gitconfig")
+    open(empty, "w").close()
+    os.environ["GIT_CONFIG_GLOBAL"] = empty
+    os.environ["GIT_CONFIG_NOSYSTEM"] = "1"
     origin = os.path.join(root, "origin.git")
     git("init", "-q", "--bare", "-b", "main", origin)
     seed = os.path.join(root, "seed")

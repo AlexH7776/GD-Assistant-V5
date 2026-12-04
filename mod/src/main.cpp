@@ -22,11 +22,13 @@ using namespace cgd;
 class $modify(AssistantEditorUI, EditorUI) {
     struct Fields {
         std::vector<Ref<CCMenuItemSpriteExtra>> toolButtons;
+        Ref<CCMenuItemSpriteExtra> sideButton;
     };
 
     bool init(LevelEditorLayer* editorLayer) {
         if (!EditorUI::init(editorLayer)) return false;
         this->addChatButton();
+        this->updateSideButton();
         Session::get().onEditorOpened(editorLayer);
         return true;
     }
@@ -101,6 +103,57 @@ class $modify(AssistantEditorUI, EditorUI) {
         }
         m_fields->toolButtons.clear();
         this->addToolButtons(true);
+        this->updateSideButton();
+    }
+
+    // A square Quick Translate button next to Copy / Paste / Edit Object etc.
+    // on the right side of the editor (only while that tool exists).
+    void updateSideButton() {
+        static constexpr char const* SIDE_TOOL = "quick-translate";
+        auto recipe = ToolStore::get().find(SIDE_TOOL);
+        auto& side = m_fields->sideButton;
+        if (!recipe) {
+            if (side) {
+                auto menu = side->getParent();
+                side->removeFromParentAndCleanup(true);
+                side = nullptr;
+                if (menu && menu->getLayout()) menu->updateLayout();
+            }
+            return;
+        }
+        if (side) return;
+        if (!m_copyBtn || !m_copyBtn->getParent()) return;
+        auto menu = m_copyBtn->getParent();
+
+        auto btn = createToolButton(*recipe);
+        if (!btn) return;
+        // Match the size of the vanilla buttons.
+        if (auto ref = m_copyBtn->getNormalImage(); ref && btn->getNormalImage()) {
+            auto refW = ref->getScaledContentSize().width;
+            auto ownW = btn->getNormalImage()->getContentSize().width;
+            if (refW > 0.f && ownW > 0.f) {
+                btn->getNormalImage()->setScale(refW / ownW);
+                btn->setContentSize(btn->getNormalImage()->getScaledContentSize());
+                btn->getNormalImage()->setPosition(btn->getContentSize() / 2);
+            }
+        }
+        btn->setID("quick-translate-button"_spr);
+
+        if (menu->getLayout()) {
+            menu->addChild(btn);
+            menu->updateLayout();
+        }
+        else {
+            // No layout: put it under the lowest button, in the copy button's column.
+            float lowest = m_copyBtn->getPositionY();
+            for (auto child : CCArrayExt<CCNode*>(menu->getChildren())) {
+                if (child->isVisible()) lowest = std::min(lowest, child->getPositionY());
+            }
+            float step = m_copyBtn->getScaledContentSize().height + 4.f;
+            btn->setPosition({m_copyBtn->getPositionX(), lowest - step});
+            menu->addChild(btn);
+        }
+        side = btn;
     }
 };
 

@@ -5,7 +5,7 @@
 	},
 	"id": "local.gd-build-assistant",
 	"name": "Build Assistant",
-	"version": "v2.4.1",
+	"version": "v2.4.2",
 	"developer": "you",
 	"description": "Chat with Claude in the level editor: it sees and edits your level live and builds new editor tools for you.",
 	"dependencies": {

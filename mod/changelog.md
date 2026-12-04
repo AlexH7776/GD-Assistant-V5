@@ -1,3 +1,9 @@
+# v2.4.2
+- Quick Translate gets a square button on the right side of the editor, next to Copy / Paste.
+
+# v2.4.1
+- Claude remembers your conversations across restarts (chat history search + saved notes).
+
 # v2.4.0
 - Lua script tools: tools can search the whole level, find free groups and have their own buttons (e.g. **Next free** for group fields). Claude can also run scripts directly.
 - Tool settings popups use two columns when they have many fields, so they fit on screen.

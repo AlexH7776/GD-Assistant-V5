@@ -667,6 +667,22 @@ def validate_recipe(recipe) -> dict:
                     or not isinstance(b.get("call"), str) or not IDENT_RE.match(b["call"]):
                 raise RecipeError(f"param '{pid}': button needs a label (1-14 characters) and call (a function name)")
             np["button"] = {"label": b["label"], "call": b["call"]}
+        if "slider" in p:
+            s = p["slider"]
+            if not isinstance(s, bool):
+                raise RecipeError(f"param '{pid}': slider must be true/false")
+            if s:
+                if ptype not in ("number", "int") or "min" not in np or "max" not in np or not (np["max"] > np["min"]):
+                    raise RecipeError(f"param '{pid}': slider needs a number/int param with min < max")
+                np["slider"] = True
+        if "auto_free" in p:
+            a = p["auto_free"]
+            if not isinstance(a, bool):
+                raise RecipeError(f"param '{pid}': auto_free must be true/false")
+            if a:
+                if ptype != "group":
+                    raise RecipeError(f"param '{pid}': auto_free is only for group params")
+                np["auto_free"] = True
         norm_params.append(np)
     out = {
         "id": rid, "name": name, "label": label, "description": desc,

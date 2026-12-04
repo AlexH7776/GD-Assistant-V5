@@ -14,6 +14,7 @@
 #include <Geode/binding/EditorUI.hpp>
 #include <Geode/binding/LevelEditorLayer.hpp>
 #include <Geode/binding/ObjectToolbox.hpp>
+#include <Geode/ui/SliderNode.hpp>
 
 #include <random>
 #include <set>
@@ -319,7 +320,9 @@ bool ToolParamsPopup::initParams(Recipe const& recipe) {
     bool anyButton = std::any_of(recipe.params.begin(), recipe.params.end(), [](ParamInfo const& p) {
         return p.type == "group" || !p.buttonCall.empty();
     });
-    float const rowH = 34.f;
+    bool anySlider = std::any_of(recipe.params.begin(), recipe.params.end(), [](ParamInfo const& p) { return p.slider; });
+    // sliders sit under their label + field, so rows get taller when there are any
+    float const rowH = anySlider ? 50.f : 34.f;
     float const colW = cols == 1 ? 300.f : 262.f;
     float const w = cols == 1 ? 320.f : 544.f;
     float const h = 112.f + rowH * static_cast<float>(rows);
@@ -341,6 +344,8 @@ bool ToolParamsPopup::initParams(Recipe const& recipe) {
         int col = static_cast<int>(i) / rows, row = static_cast<int>(i) % rows;
         float x0 = 10.f + col * colW;
         float y = h - 66.f - row * rowH;
+        if (anySlider) y -= 6.f;
+        if (p.slider) y += 9.f;
         bool text = p.type == "text";
         float inputW = text ? 104.f : 84.f;
         float inputX = x0 + colW - btnW - inputW / 2.f - 6.f;
@@ -373,6 +378,25 @@ bool ToolParamsPopup::initParams(Recipe const& recipe) {
             input->setPosition({inputX, y});
             m_mainLayer->addChild(input);
             m_inputs.emplace_back(p.id, input);
+
+            if (p.slider) {
+                auto slider = SliderNode::create([](SliderNode*, float) {});
+                slider->setMin(static_cast<float>(p.min));
+                slider->setMax(static_cast<float>(p.max));
+                if (p.type == "int") slider->setSnapStep(1.f);
+                double start = 0;
+                if (!parseNumber(input->getString(), start)) start = p.defaultValue.asDouble().unwrapOr(p.min);
+                slider->setValue(static_cast<float>(std::clamp(start, p.min, p.max)));
+                float sliderW = colW - 28.f;
+                slider->setContentSize({sliderW, slider->getContentSize().height});
+                slider->setAnchorPoint({.5f, .5f});
+                slider->setPosition({x0 + 14.f + sliderW / 2.f, y - 19.f});
+                m_mainLayer->addChild(slider);
+                // keep the typed value (the slider rewrites the field otherwise)
+                std::string typed = input->getString();
+                slider->linkTextInput(input, p.type == "int" ? 0 : 2);
+                input->setString(typed);
+            }
         }
 
         std::string btnLabel = !p.buttonLabel.empty() ? p.buttonLabel : (p.type == "group" ? "Next free" : "");
@@ -394,6 +418,11 @@ bool ToolParamsPopup::initParams(Recipe const& recipe) {
     auto runBtn = CCMenuItemExt::createSpriteExtra(runSpr, [this](CCMenuItemSpriteExtra*) { this->onRun(); });
     runBtn->setPosition({w / 2.f, 28.f});
     m_buttonMenu->addChild(runBtn);
+
+    // group fields marked auto_free start on the next free group(s)
+    for (auto const& p : recipe.params) {
+        if (p.type == "group" && p.autoFree) this->onNextFree(p.id, p.count);
+    }
     return true;
 }
 

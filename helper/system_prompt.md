@@ -135,7 +135,8 @@ return g
 ```
 
 Script tools: in `create_tool`, give `"script"` instead of `"run"`. The script defines `function run(params)`, which runs when the user presses the button (after the parameter popup). Params work like recipe params, plus:
-- `"type": "group"`: a group number field with a **Next free** button (finds a free group like the editor's Edit Group menu). `"count": 2` finds 2 adjacent free groups (e.g. object group + center group).
+- `"type": "group"`: a group number field with a **Next free** button (finds a free group like the editor's Edit Group menu). `"count": 2` finds 2 adjacent free groups (e.g. object group + center group). `"auto_free": true` fills the field with the next free group(s) every time the popup opens.
+- `"slider": true` on a number/int param that has `min` and `max`: shows a slider under the field (like the move trigger's easing rate), linked to the typed value.
 - `"button": {"label": "Mirror", "call": "fill_mirror"}` on any param: a button next to the field that calls your Lua function `fill_mirror(params)`. It returns a table of new field values, e.g. `return {group = 5, center = 6}`. Button functions only fill in fields; they don't change the level.
 The script's top level should only define functions. `selection: required` makes the button complain when nothing is selected.
 

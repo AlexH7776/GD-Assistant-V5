@@ -748,6 +748,20 @@ bool compileRecipe(matjson::Value const& json, Recipe& out, std::string& error) 
                     info.buttonLabel = label;
                     info.buttonCall = call;
                 }
+                if (p.contains("slider")) {
+                    auto const& s = p["slider"];
+                    if (!s.isBool()) throw RecipeError("param '" + info.id + "': slider must be true/false");
+                    info.slider = s.asBool().unwrapOr(false);
+                    if (info.slider && ((info.type != "number" && info.type != "int") || !info.hasMin || !info.hasMax || info.max <= info.min))
+                        throw RecipeError("param '" + info.id + "': slider needs a number/int param with min < max");
+                }
+                if (p.contains("auto_free")) {
+                    auto const& a = p["auto_free"];
+                    if (!a.isBool()) throw RecipeError("param '" + info.id + "': auto_free must be true/false");
+                    info.autoFree = a.asBool().unwrapOr(false);
+                    if (info.autoFree && info.type != "group")
+                        throw RecipeError("param '" + info.id + "': auto_free is only for group params");
+                }
                 r.params.push_back(std::move(info));
             }
         }

@@ -61,6 +61,8 @@ struct ParamInfo {
     int count = 1;                 // group params: how many adjacent free groups "Next free" finds
     std::string buttonLabel;       // script tools: a button next to the field...
     std::string buttonCall;        // ...that calls this Lua function
+    bool slider = false;           // number/int params with min and max: show a slider under the field
+    bool autoFree = false;         // group params: fill in the next free group(s) when the popup opens
 };
 
 struct CompiledRecipe; // opaque

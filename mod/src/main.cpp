@@ -22,13 +22,13 @@ using namespace cgd;
 class $modify(AssistantEditorUI, EditorUI) {
     struct Fields {
         std::vector<Ref<CCMenuItemSpriteExtra>> toolButtons;
-        Ref<CCMenuItemSpriteExtra> sideButton;
+        std::vector<Ref<CCMenuItemSpriteExtra>> sideButtons;
     };
 
     bool init(LevelEditorLayer* editorLayer) {
         if (!EditorUI::init(editorLayer)) return false;
         this->addChatButton();
-        this->updateSideButton();
+        this->updateSideButtons();
         Session::get().onEditorOpened(editorLayer);
         return true;
     }
@@ -75,6 +75,7 @@ class $modify(AssistantEditorUI, EditorUI) {
             return;
         }
         for (auto const& tool : ToolStore::get().tools()) {
+            if (!tool.placedIn("edit_tab")) continue;
             auto btn = createToolButton(tool);
             if (!btn) continue;
             bar->m_buttonArray->addObject(btn);
@@ -95,6 +96,7 @@ class $modify(AssistantEditorUI, EditorUI) {
     }
 
     void refreshToolButtons() {
+        this->updateSideButtons();
         auto bar = m_editButtonBar;
         if (!bar || !bar->m_buttonArray) return;
         for (auto& b : m_fields->toolButtons) {
@@ -103,57 +105,53 @@ class $modify(AssistantEditorUI, EditorUI) {
         }
         m_fields->toolButtons.clear();
         this->addToolButtons(true);
-        this->updateSideButton();
     }
 
-    // A square Quick Translate button next to Copy / Paste / Edit Object etc.
-    // on the right side of the editor (only while that tool exists).
-    void updateSideButton() {
-        static constexpr char const* SIDE_TOOL = "quick-translate";
-        auto recipe = ToolStore::get().find(SIDE_TOOL);
-        auto& side = m_fields->sideButton;
-        if (!recipe) {
-            if (side) {
-                auto menu = side->getParent();
-                side->removeFromParentAndCleanup(true);
-                side = nullptr;
-                if (menu && menu->getLayout()) menu->updateLayout();
-            }
-            return;
+    // Square buttons next to Copy / Paste / Edit Object etc. on the right side
+    // of the editor, for tools whose placement includes "side_menu".
+    void updateSideButtons() {
+        auto& side = m_fields->sideButtons;
+        CCNode* oldMenu = nullptr;
+        for (auto& b : side) {
+            if (!oldMenu) oldMenu = b->getParent();
+            b->removeFromParentAndCleanup(true);
         }
-        if (side) return;
+        side.clear();
+
         if (!m_copyBtn || !m_copyBtn->getParent()) return;
         auto menu = m_copyBtn->getParent();
-
-        auto btn = createToolButton(*recipe);
-        if (!btn) return;
-        // Match the size of the vanilla buttons.
-        if (auto ref = m_copyBtn->getNormalImage(); ref && btn->getNormalImage()) {
-            auto refW = ref->getScaledContentSize().width;
-            auto ownW = btn->getNormalImage()->getContentSize().width;
-            if (refW > 0.f && ownW > 0.f) {
-                btn->getNormalImage()->setScale(refW / ownW);
-                btn->setContentSize(btn->getNormalImage()->getScaledContentSize());
-                btn->getNormalImage()->setPosition(btn->getContentSize() / 2);
+        for (auto const& tool : ToolStore::get().tools()) {
+            if (!tool.placedIn("side_menu")) continue;
+            auto btn = createToolButton(tool);
+            if (!btn) continue;
+            // Match the size of the vanilla buttons.
+            if (auto ref = m_copyBtn->getNormalImage(); ref && btn->getNormalImage()) {
+                auto refW = ref->getScaledContentSize().width;
+                auto ownW = btn->getNormalImage()->getContentSize().width;
+                if (refW > 0.f && ownW > 0.f) {
+                    btn->getNormalImage()->setScale(refW / ownW);
+                    btn->setContentSize(btn->getNormalImage()->getScaledContentSize());
+                    btn->getNormalImage()->setPosition(btn->getContentSize() / 2);
+                }
             }
-        }
-        btn->setID("quick-translate-button"_spr);
+            btn->setID(fmt::format("side-tool-{}", tool.id));
 
-        if (menu->getLayout()) {
-            menu->addChild(btn);
-            menu->updateLayout();
-        }
-        else {
-            // No layout: put it under the lowest button, in the copy button's column.
-            float lowest = m_copyBtn->getPositionY();
-            for (auto child : CCArrayExt<CCNode*>(menu->getChildren())) {
-                if (child->isVisible()) lowest = std::min(lowest, child->getPositionY());
+            if (menu->getLayout()) {
+                menu->addChild(btn);
             }
-            float step = m_copyBtn->getScaledContentSize().height + 4.f;
-            btn->setPosition({m_copyBtn->getPositionX(), lowest - step});
-            menu->addChild(btn);
+            else {
+                // No layout: put it under the lowest button, in the copy button's column.
+                float lowest = m_copyBtn->getPositionY();
+                for (auto child : CCArrayExt<CCNode*>(menu->getChildren())) {
+                    if (child->isVisible()) lowest = std::min(lowest, child->getPositionY());
+                }
+                float step = m_copyBtn->getScaledContentSize().height + 4.f;
+                btn->setPosition({m_copyBtn->getPositionX(), lowest - step});
+                menu->addChild(btn);
+            }
+            side.push_back(btn);
         }
-        side = btn;
+        if (menu->getLayout() && (!side.empty() || oldMenu == menu)) menu->updateLayout();
     }
 };
 
@@ -167,6 +165,17 @@ void refreshEditorToolButtons() {
 
 $on_mod(Loaded) {
     (void)ToolStore::get(); // load saved tools early
+    // v2.4.2 put Quick Translate by Copy/Paste in code; that's a tool setting now (placement).
+    if (!Mod::get()->getSavedValue<bool>("placement-migrated", false)) {
+        Mod::get()->setSavedValue("placement-migrated", true);
+        if (auto t = ToolStore::get().find("quick-translate"); t && !t->json.contains("placement")) {
+            auto json = t->json;
+            std::vector<matjson::Value> where{matjson::Value(std::string("edit_tab")), matjson::Value(std::string("side_menu"))};
+            json.set("placement", matjson::Value(std::move(where)));
+            auto err = ToolStore::get().upsert(json);
+            if (!err.empty()) log::warn("Couldn't move Quick Translate's button: {}", err);
+        }
+    }
     listenForSettingChanges<bool>("show-edit-tab-buttons", [](bool) { refreshEditorToolButtons(); });
     // Say hi to the helper early, so it can install mod updates (if it's running).
     Session::get().checkStatus();

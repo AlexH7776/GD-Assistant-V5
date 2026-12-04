@@ -72,6 +72,12 @@ constexpr size_t MAX_SCRIPT = 100000;
 struct Recipe {
     std::string id, name, label, description, selection, color;
     int icon = 0;
+    // Where its buttons go: "edit_tab" (Edit tab pages), "side_menu" (by Copy/Paste on the right).
+    std::vector<std::string> placement{"edit_tab"};
+    bool placedIn(std::string_view where) const {
+        for (auto const& p : placement) if (p == where) return true;
+        return false;
+    }
     std::vector<ParamInfo> params;
     std::string script;                     // Lua source for script tools (no `run` then)
     matjson::Value json;                    // the original recipe JSON

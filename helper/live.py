@@ -415,7 +415,8 @@ TOOLS = [
                      "required": ["code"]}},
     {"name": "create_tool",
      "description": "Create or update a reusable editor tool. It appears as a button in the editor. A tool is either a recipe "
-                    "(run actions) or a Lua script tool ('script' with function run(params)). Returns validation "
+                    "(run actions) or a Lua script tool ('script' with function run(params)). 'placement' (list of edit_tab, "
+                    "side_menu) picks where its buttons go. Returns validation "
                     "errors, or a dry-run summary on the user's current selection.",
      "inputSchema": {"type": "object", "properties": {"recipe": {"type": "object"}, "test_params": {"type": "object"}}, "required": ["recipe"]}},
     {"name": "test_tool",

@@ -686,6 +686,18 @@ bool compileRecipe(matjson::Value const& json, Recipe& out, std::string& error) 
         static constexpr char const* COLORS[] = {"green", "cyan", "pink", "orange", "gray", "blue", "magenta", "salmon"};
         if (std::find_if(std::begin(COLORS), std::end(COLORS), [&](char const* c) { return r.color == c; }) == std::end(COLORS))
             throw RecipeError("color must be one of green, cyan, pink, orange, gray, blue, magenta, salmon");
+        if (json.contains("placement") && !json["placement"].isNull()) {
+            auto const& pl = json["placement"];
+            static constexpr char const* PLACEMENT_ERR = "placement must be a list of distinct places: edit_tab, side_menu";
+            if (!pl.isArray()) throw RecipeError(PLACEMENT_ERR);
+            r.placement.clear();
+            for (auto const& p : pl) {
+                if (!p.isString()) throw RecipeError(PLACEMENT_ERR);
+                auto s = p.asString().unwrap();
+                if ((s != "edit_tab" && s != "side_menu") || r.placedIn(s)) throw RecipeError(PLACEMENT_ERR);
+                r.placement.push_back(std::move(s));
+            }
+        }
 
         bool hasScript = json.contains("script");
         if (hasScript) {

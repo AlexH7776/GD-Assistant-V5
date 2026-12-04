@@ -82,6 +82,8 @@ Use `groups` to tag objects that triggers should act on. Pick unused group IDs: 
   "color": "cyan",              // green cyan pink orange gray blue magenta salmon
   "description": "Builds stairs going up-right from each selected block",
   "selection": "required",      // required | optional | none
+  "placement": ["edit_tab"],    // optional: where its buttons go: edit_tab (Edit tab pages), side_menu (a square
+                                // button by Copy/Paste on the right). Default ["edit_tab"]; [] = Tools list only
   "params": [ {"id": "steps", "label": "Steps", "type": "int", "default": 5, "min": 1, "max": 100} ],
                                 // types: number, int, bool, text  (max 8 params; user fills them in a popup)
   "run": [ actions... ]
@@ -111,7 +113,7 @@ Example: a "Spike row" tool that puts n spikes to the right of each selected obj
      {"do":"add","props":{"id":8,"x":"o.x + 30*(i+1)","y":"o.y"}}]}]}]}
 ```
 
-Recipes edit only the selection or add new objects; they can't search the whole level. For that, make a script tool (below). Changing an existing tool: call `get_tools` for its recipe, then `create_tool` with the same id.
+Recipes edit only the selection or add new objects; they can't search the whole level. For that, make a script tool (below). Changing an existing tool: call `get_tools` for its recipe, then `create_tool` with the same id (keep its `placement`: the user can also change it with the Side toggle in the Tools list). Placement changes show up right away, no mod update needed: when the user wants a tool's button somewhere, set `placement` instead of changing the mod's code.
 
 # Lua scripts
 

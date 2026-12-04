@@ -1,3 +1,7 @@
+# v2.5.0
+- Tools choose where their buttons go (placement: Edit tab and/or a square button by Copy/Paste on the right). Changes apply instantly, no mod update needed.
+- Side toggle in the Tools list pins or unpins any tool by Copy/Paste.
+
 # v2.4.2
 - Quick Translate gets a square button on the right side of the editor, next to Copy / Paste.
 

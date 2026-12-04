@@ -513,6 +513,7 @@ def serialize_object(props: "OrderedDict[str, str]") -> str:
 PARAM_TYPES = ("number", "int", "bool", "text", "group")
 MAX_SCRIPT = 100000
 BUTTON_COLORS = ("green", "cyan", "pink", "orange", "gray", "blue", "magenta", "salmon")
+PLACEMENTS = ("edit_tab", "side_menu")  # where a tool's buttons go in the editor
 
 
 def _check_var(name, where):
@@ -613,6 +614,11 @@ def validate_recipe(recipe) -> dict:
     color = recipe.get("color", "cyan")
     if color not in BUTTON_COLORS:
         raise RecipeError(f"color must be one of {', '.join(BUTTON_COLORS)}")
+    placement = recipe.get("placement")
+    if placement is not None and (not isinstance(placement, list)
+                                  or any(not isinstance(p, str) or p not in PLACEMENTS for p in placement)
+                                  or len(set(placement)) != len(placement)):
+        raise RecipeError(f"placement must be a list of distinct places: {', '.join(PLACEMENTS)}")
     script = recipe.get("script")
     if script is not None and (not isinstance(script, str) or not (1 <= len(script) <= MAX_SCRIPT)):
         raise RecipeError(f"script must be Lua source text (1-{MAX_SCRIPT} characters)")
@@ -698,6 +704,8 @@ def validate_recipe(recipe) -> dict:
         out["run"] = run
     if icon is not None:
         out["icon"] = icon
+    if placement is not None:
+        out["placement"] = list(placement)
     return out
 
 

@@ -186,7 +186,7 @@ bool ToolsPopup::initTools() {
     m_scroll->setPosition({19.f, 40.f});
     m_mainLayer->addChild(m_scroll);
 
-    auto hint = fittedLabel("Tool buttons are also on the last pages of the Edit tab.", "chatFont.fnt", .42f, TOOLS_W - 130.f);
+    auto hint = fittedLabel("Tool buttons are on the Edit tab's last pages. Side: also by Copy/Paste.", "chatFont.fnt", .42f, TOOLS_W - 130.f);
     hint->setColor({190, 200, 220});
     hint->setAnchorPoint({0.f, .5f});
     hint->setPosition({18.f, 20.f});
@@ -233,13 +233,13 @@ void ToolsPopup::rebuild() {
         row->setContentSize({w, rowH});
         row->setPosition({0.f, y});
 
-        auto name = fittedLabel(t.name, "bigFont.fnt", .45f, w - 120.f);
+        auto name = fittedLabel(t.name, "bigFont.fnt", .45f, w - 160.f);
         name->setAnchorPoint({0.f, .5f});
         name->setPosition({8.f, 27.f});
         row->addChild(name);
 
         auto desc = fittedLabel(t.description.empty() ? std::string("(no description)") : displayText(t.description),
-            "chatFont.fnt", .4f, w - 120.f);
+            "chatFont.fnt", .4f, w - 160.f);
         desc->setAnchorPoint({0.f, .5f});
         desc->setPosition({8.f, 11.f});
         desc->setColor({180, 190, 210});
@@ -259,6 +259,36 @@ void ToolsPopup::rebuild() {
         });
         runBtn->setPosition({w - 72.f, rowH / 2.f});
         menu->addChild(runBtn);
+
+        // Side: also pin the tool as a square button by Copy/Paste on the right.
+        bool onSide = t.placedIn("side_menu");
+        auto sideSpr = ButtonSprite::create("Side", "goldFont.fnt", onSide ? "GJ_button_02.png" : "GJ_button_04.png", .8f);
+        sideSpr->setScale(.5f);
+        auto sideBtn = CCMenuItemExt::createSpriteExtra(sideSpr, [this, id](CCMenuItemSpriteExtra*) {
+            auto tool = ToolStore::get().find(id);
+            if (!tool) return;
+            auto json = tool->json;
+            bool had = tool->placedIn("side_menu");
+            std::vector<matjson::Value> where;
+            for (auto const& p : tool->placement) {
+                if (p != "side_menu") where.push_back(matjson::Value(p));
+            }
+            if (!had) where.push_back(matjson::Value(std::string("side_menu")));
+            json.set("placement", matjson::Value(std::move(where)));
+            auto err = ToolStore::get().upsert(json);
+            if (!err.empty()) {
+                FLAlertLayer::create("Side button", displayText(err), "OK")->show();
+                return;
+            }
+            // Rebuild after this click finishes: it removes the button being clicked.
+            Ref<ToolsPopup> sideSelf = this;
+            geode::queueInMainThread([sideSelf] {
+                refreshEditorToolButtons();
+                sideSelf->rebuild();
+            });
+        });
+        sideBtn->setPosition({w - 122.f, rowH / 2.f});
+        menu->addChild(sideBtn);
 
         auto delSpr = ButtonSprite::create("X", "goldFont.fnt", "GJ_button_06.png", .8f);
         delSpr->setScale(.55f);

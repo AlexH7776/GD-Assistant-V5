@@ -698,6 +698,12 @@ bool compileRecipe(matjson::Value const& json, Recipe& out, std::string& error) 
                 r.placement.push_back(std::move(s));
             }
         }
+        if (json.contains("popup_scale") && !json["popup_scale"].isNull()) {
+            auto const& ps = json["popup_scale"];
+            double v = ps.isNumber() ? ps.asDouble().unwrapOr(0) : 0;
+            if (!ps.isNumber() || v < 0.4 || v > 1.5) throw RecipeError("popup_scale must be a number from 0.4 to 1.5");
+            r.popupScale = static_cast<float>(v);
+        }
 
         bool hasScript = json.contains("script");
         if (hasScript) {

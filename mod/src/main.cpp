@@ -202,6 +202,16 @@ $on_mod(Loaded) {
             if (!err.empty()) log::warn("Couldn't move Quick Translate's button: {}", err);
         }
     }
+    // The user asked for a smaller Quick Translate popup (about Quick Rotate's size).
+    if (!Mod::get()->getSavedValue<bool>("qt-popup-migrated", false)) {
+        Mod::get()->setSavedValue("qt-popup-migrated", true);
+        if (auto t = ToolStore::get().find("quick-translate"); t && !t->json.contains("popup_scale")) {
+            auto json = t->json;
+            json.set("popup_scale", matjson::Value(0.62));
+            auto err = ToolStore::get().upsert(json);
+            if (!err.empty()) log::warn("Couldn't resize Quick Translate's popup: {}", err);
+        }
+    }
     listenForSettingChanges<bool>("show-edit-tab-buttons", [](bool) { refreshEditorToolButtons(); });
     // Say hi to the helper early, so it can install mod updates (if it's running).
     Session::get().checkStatus();

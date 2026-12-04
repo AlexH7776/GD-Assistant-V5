@@ -78,6 +78,7 @@ struct Recipe {
         for (auto const& p : placement) if (p == where) return true;
         return false;
     }
+    float popupScale = 1.f;                 // size of its settings popup (0.4-1.5)
     std::vector<ParamInfo> params;
     std::string script;                     // Lua source for script tools (no `run` then)
     matjson::Value json;                    // the original recipe JSON

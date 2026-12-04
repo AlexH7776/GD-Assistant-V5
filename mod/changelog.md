@@ -1,3 +1,6 @@
+# v2.6.2
+- Tools can set the size of their settings popup (popup_scale). Quick Translate's popup is now about the size of Quick Rotate's.
+
 # v2.6.1
 - Tool buttons by Copy/Paste and buttons added by Claude's UI rules now hide during playtest, like the editor's own buttons.
 

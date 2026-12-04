@@ -84,6 +84,7 @@ Use `groups` to tag objects that triggers should act on. Pick unused group IDs: 
   "selection": "required",      // required | optional | none
   "placement": ["edit_tab"],    // optional: where its buttons go: edit_tab (Edit tab pages), side_menu (a square
                                 // button by Copy/Paste on the right). Default ["edit_tab"]; [] = Tools list only
+  "popup_scale": 1,             // optional: size of its settings popup, 0.4-1.5 (keep it when re-saving a tool)
   "params": [ {"id": "steps", "label": "Steps", "type": "int", "default": 5, "min": 1, "max": 100} ],
                                 // types: number, int, bool, text  (max 8 params; user fills them in a popup)
   "run": [ actions... ]

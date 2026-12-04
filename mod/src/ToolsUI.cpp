@@ -346,6 +346,12 @@ void ToolParamsPopup::open(Recipe const& recipe) {
     if (p->initParams(recipe)) {
         p->autorelease();
         p->show();
+        // show() pops the popup up to full size; pop it up to the tool's size instead.
+        if (recipe.popupScale != 1.f && p->m_mainLayer) {
+            p->m_mainLayer->stopAllActions();
+            p->m_mainLayer->setScale(recipe.popupScale * .1f);
+            p->m_mainLayer->runAction(CCEaseElasticOut::create(CCScaleTo::create(.5f, recipe.popupScale), .6f));
+        }
     }
     else {
         delete p;

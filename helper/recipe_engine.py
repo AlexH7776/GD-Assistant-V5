@@ -619,6 +619,10 @@ def validate_recipe(recipe) -> dict:
                                   or any(not isinstance(p, str) or p not in PLACEMENTS for p in placement)
                                   or len(set(placement)) != len(placement)):
         raise RecipeError(f"placement must be a list of distinct places: {', '.join(PLACEMENTS)}")
+    popup_scale = recipe.get("popup_scale")
+    if popup_scale is not None and (isinstance(popup_scale, bool) or not isinstance(popup_scale, (int, float))
+                                    or not (0.4 <= popup_scale <= 1.5)):
+        raise RecipeError("popup_scale must be a number from 0.4 to 1.5")
     script = recipe.get("script")
     if script is not None and (not isinstance(script, str) or not (1 <= len(script) <= MAX_SCRIPT)):
         raise RecipeError(f"script must be Lua source text (1-{MAX_SCRIPT} characters)")
@@ -706,6 +710,8 @@ def validate_recipe(recipe) -> dict:
         out["icon"] = icon
     if placement is not None:
         out["placement"] = list(placement)
+    if popup_scale is not None:
+        out["popup_scale"] = popup_scale
     return out
 
 

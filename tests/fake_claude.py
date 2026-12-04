@@ -140,6 +140,29 @@ def main():
         assert e and "needs an id" in r, r
         r, e = call("edit_objects", {"edits": [{"uids": [999999], "set": {"x": 1}}]})
         log["bad_edit"] = (r, e)
+    if "script" in prompt:
+        sel = info["selected_objects"]
+        # replace an object with a normal edit first: its handle now aliases a new real uid
+        h = sel[2]["uid"]
+        call("edit_objects", {"edits": [{"uids": [h], "set": {"rot": 10}}]})
+        r, e = call("run_script", {"code": "--fake print hi\n--fake add 2\n", "dry_run": True})
+        log["script_dry"] = r
+        r, e = call("run_script", {"code": f"--fake print hello\n--fake add 2\n--fake replace {h}\n--fake remove {sel[1]['uid']}\n"})
+        log["script"] = r
+        r, _ = call("get_objects", {"uids": [h]})
+        log["after_script"] = r
+        r, e = call("run_script", {"code": "--fake print before\n--fake error attempt to index a nil value"})
+        log["script_error"] = (r, e)
+        r, e = call("create_tool", {"recipe": {"id": "pairs", "name": "Pairs", "script": "function run(p) end\n--fake add 1",
+                                               "params": [{"id": "g", "type": "group", "count": 2,
+                                                           "button": {"label": "Next", "call": "next_free"}}]}})
+        log["script_tool"] = r
+        r, e = call("create_tool", {"recipe": {"id": "broken", "name": "Broken", "script": "SYNTAX("}})
+        log["script_tool_bad"] = (r, e)
+        r, e = call("test_tool", {"tool_id": "pairs", "params": {"g": 4}, "apply": True})
+        log["script_tool_run"] = r
+        r, e = call("source_files", {})
+        log["source_unavailable"] = (r, e)
     if "slow" in prompt:
         import time
         time.sleep(30)

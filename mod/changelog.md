@@ -1,3 +1,9 @@
+# v2.4.0
+- Lua script tools: tools can search the whole level, find free groups and have their own buttons (e.g. **Next free** for group fields). Claude can also run scripts directly.
+- Tool settings popups use two columns when they have many fields, so they fit on screen.
+- Claude can change the mod's own code: it pushes to your repo, the build is tested, and the helper installs it.
+- Backups: the helper keeps previous versions of the mod, rolls back automatically if an update crashes GD, and Tools > Mod versions lets you restore one.
+
 # v2.3.0
 - Effort button in the chat: pick how much effort Claude puts into your next messages.
 - The message box is two lines tall and keeps its text size; long messages scroll instead of shrinking. Enter still sends.

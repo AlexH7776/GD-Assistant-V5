@@ -1,6 +1,66 @@
 {
  "cases": [
   {
+   "name": "group_param",
+   "recipe": {
+    "id": "t",
+    "name": "Test",
+    "label": "Test",
+    "description": "",
+    "selection": "optional",
+    "color": "cyan",
+    "params": [
+     {
+      "id": "g",
+      "label": "g",
+      "type": "group",
+      "default": 1,
+      "min": 1,
+      "count": 2
+     }
+    ],
+    "run": [
+     {
+      "do": "add",
+      "props": {
+       "id": 1,
+       "x": "g",
+       "y": 0,
+       "groups": "str(g) + '.' + str(g + 1)"
+      }
+     }
+    ]
+   },
+   "params": {
+    "g": "3.7"
+   },
+   "selection": [],
+   "view": {
+    "cx": 300,
+    "cy": 200,
+    "min_x": 0,
+    "max_x": 600,
+    "min_y": 50,
+    "max_y": 350,
+    "w": 600,
+    "h": 300,
+    "ground_y": 0
+   },
+   "expect": {
+    "remove": [],
+    "replace": [],
+    "add": [
+     {
+      "ref": -1,
+      "data": "1,1,2,3,3,0,57,3.4"
+     }
+    ],
+    "select": [
+     -1
+    ]
+   }
+  },
+  {
    "name": "add_basic",
    "recipe": {
     "id": "t",
@@ -2213,6 +2273,119 @@
     ]
    },
    "expect_error": null
+  },
+  {
+   "name": "script_ok",
+   "recipe": {
+    "id": "s",
+    "name": "S",
+    "script": "function run(p) end",
+    "params": [
+     {
+      "id": "g",
+      "type": "group",
+      "count": 2,
+      "button": {
+       "label": "Next",
+       "call": "next_free"
+      }
+     }
+    ]
+   },
+   "expect_error": null
+  },
+  {
+   "name": "script_and_run",
+   "recipe": {
+    "id": "s",
+    "name": "S",
+    "script": "x = 1",
+    "run": [
+     {
+      "do": "add",
+      "props": {
+       "id": 1
+      }
+     }
+    ]
+   },
+   "expect_error": "either a script"
+  },
+  {
+   "name": "empty_script",
+   "recipe": {
+    "id": "s",
+    "name": "S",
+    "script": ""
+   },
+   "expect_error": "script must be"
+  },
+  {
+   "name": "button_needs_script",
+   "recipe": {
+    "id": "s",
+    "name": "S",
+    "params": [
+     {
+      "id": "g",
+      "button": {
+       "label": "Go",
+       "call": "f"
+      }
+     }
+    ],
+    "run": [
+     {
+      "do": "add",
+      "props": {
+       "id": 1
+      }
+     }
+    ]
+   },
+   "expect_error": "only for script tools"
+  },
+  {
+   "name": "bad_button",
+   "recipe": {
+    "id": "s",
+    "name": "S",
+    "script": "x = 1",
+    "params": [
+     {
+      "id": "g",
+      "button": {
+       "label": "Go",
+       "call": "1f"
+      }
+     }
+    ]
+   },
+   "expect_error": "button needs"
+  },
+  {
+   "name": "count_not_group",
+   "recipe": {
+    "id": "s",
+    "name": "S",
+    "script": "x = 1",
+    "params": [
+     {
+      "id": "g",
+      "type": "int",
+      "count": 2
+     }
+    ]
+   },
+   "expect_error": "count must be"
+  },
+  {
+   "name": "no_run_no_script",
+   "recipe": {
+    "id": "s",
+    "name": "S"
+   },
+   "expect_error": "or give a script"
   }
  ]
 }

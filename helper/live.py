@@ -37,6 +37,8 @@ class LiveError(Exception):
 class Job:
     def __init__(self, message: str, tools: list, model: str, max_new: int):
         self.effort = ""
+        self.source_changed = False
+        self.published = ""
         self.id = uuid.uuid4().hex
         self.message = message
         self.model = model
@@ -232,6 +234,72 @@ def apply_changes(job: Job, remove: list[int] | None = None,
     return new_handles, [job.handle(m) for m in missing]
 
 
+def script_args(job: Job, extra: dict) -> dict:
+    """Arguments for the game's "script" command: Claude's ids for replaced objects and the object budget."""
+    return {**extra, "aliases": {str(h): r for h, r in job.alias.items()},
+            "max_new": max(1, job.max_new - len(job.created))}
+
+
+def record_script(job: Job, res: dict) -> None:
+    """Updates the job's bookkeeping after the game ran and applied a script (real uids in `res`)."""
+    created = {int(k): int(v) for k, v in (res.get("created") or {}).items()}
+    missing = set(int(m) for m in res.get("missing") or [])
+    for r in res.get("removed") or []:
+        r = int(r)
+        if r in missing:
+            continue
+        h = job.handle(r)
+        job.rev.pop(r, None)
+        job.alias.pop(h, None)
+        if h in job.created:
+            job.created.discard(h)
+        else:
+            job.changed.discard(h)
+            job.deleted.add(h)
+    for r in res.get("replaced") or []:
+        r = int(r)
+        new = created.get(r)
+        if new is None:
+            continue
+        h = job.handle(r)
+        job.rev.pop(r, None)
+        if h in job.created:
+            # Claude's own new object was edited: it's simply a new object now
+            job.created.discard(h)
+            job.created.add(new)
+        else:
+            job.alias[h] = new
+            job.rev[new] = h
+            job.changed.add(h)
+    for k, new in created.items():
+        if k < 0:
+            job.created.add(new)
+    area = res.get("area")
+    if isinstance(area, dict):
+        job.note_work({"2": str(area.get("min_x", 0)), "3": str(area.get("min_y", 0))})
+        job.note_work({"2": str(area.get("max_x", 0)), "3": str(area.get("max_y", 0))})
+    if res.get("colors"):
+        job.colors_changed.add(f"script:{len(job.colors_changed)}")
+
+
+def script_report(job: Job, res: dict, applied: bool) -> dict:
+    out = {k: res[k] for k in ("output", "returned", "notifications") if res.get(k)}
+    verb = "" if applied else "would_"
+    out.update({f"{verb}add": res.get("added", 0), f"{verb}change": len(res.get("replaced") or []),
+                f"{verb}delete": len(res.get("removed") or []), f"{verb}set_colors": res.get("colors", 0)})
+    if not applied:
+        if res.get("add_sample"):
+            out["sample_added"] = [friendly(-(i + 1), RE.parse_object_string(d)) for i, d in enumerate(res["add_sample"])]
+        if res.get("replace_sample"):
+            out["sample_changed"] = [friendly(job.handle(int(r["uid"])), RE.parse_object_string(r["data"]))
+                                     for r in res["replace_sample"]]
+    else:
+        out["your_changes_so_far"] = job.summary()
+        if res.get("warning"):
+            out["warning"] = res["warning"]
+    return out
+
+
 def show(job: Job, real: int, props, raw=False) -> dict:
     return friendly(job.handle(real), props, raw)
 
@@ -328,8 +396,16 @@ TOOLS = [
     {"name": "revert_my_changes",
      "description": "Undo everything you changed during this message (objects and colors), restoring the level as it was.",
      "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "run_script",
+     "description": "Run a Lua script in the editor (see 'Lua scripts' in your instructions). Use it for anything that needs "
+                    "logic: searching the level, free groups, patterns, bulk edits. Changes are applied live and are part of your "
+                    "changes this message (revert_my_changes undoes them); with dry_run=true nothing changes and you get a summary. "
+                    "Returns print() output, the script's return value and counts, or the error with a line number.",
+     "inputSchema": {"type": "object", "properties": {"code": {"type": "string"}, "dry_run": {"type": "boolean"}},
+                     "required": ["code"]}},
     {"name": "create_tool",
-     "description": "Create or update a reusable editor tool (recipe). It appears as a button in the editor. Returns validation "
+     "description": "Create or update a reusable editor tool. It appears as a button in the editor. A tool is either a recipe "
+                    "(run actions) or a Lua script tool ('script' with function run(params)). Returns validation "
                     "errors, or a dry-run summary on the user's current selection.",
      "inputSchema": {"type": "object", "properties": {"recipe": {"type": "object"}, "test_params": {"type": "object"}}, "required": ["recipe"]}},
     {"name": "test_tool",
@@ -345,6 +421,125 @@ TOOLS = [
      "description": "Delete a saved tool (removes its button).",
      "inputSchema": {"type": "object", "properties": {"tool_id": {"type": "string"}}, "required": ["tool_id"]}},
 ]
+
+# Changing the mod itself (see helper/devtools.py and "Changing the mod" in the system prompt).
+_PATH = {"type": "string", "description": "path relative to the repo, e.g. mod/src/ChatPopup.cpp"}
+SOURCE_TOOLS = [
+    {"name": "source_files",
+     "description": "List files of the mod's source code (your local copy of the user's GitHub repo). Optional folder and glob pattern.",
+     "inputSchema": {"type": "object", "properties": {"folder": {"type": "string"}, "pattern": {"type": "string"}}}},
+    {"name": "source_read",
+     "description": "Read a source file with line numbers (offset/limit in lines, up to 1500 per call).",
+     "inputSchema": {"type": "object", "properties": {"path": _PATH, "offset": {"type": "integer"}, "limit": {"type": "integer"}},
+                     "required": ["path"]}},
+    {"name": "source_search",
+     "description": "Search the source code with a regex. Optional glob like 'mod/src/*.cpp'.",
+     "inputSchema": {"type": "object", "properties": {"pattern": {"type": "string"}, "glob": {"type": "string"},
+                                                      "limit": {"type": "integer"}}, "required": ["pattern"]}},
+    {"name": "source_write",
+     "description": "Create or overwrite a source file with the full content. Prefer source_edit for changes to existing files.",
+     "inputSchema": {"type": "object", "properties": {"path": _PATH, "content": {"type": "string"}}, "required": ["path", "content"]}},
+    {"name": "source_edit",
+     "description": "Replace exact text in a source file (old_text must match exactly once unless replace_all).",
+     "inputSchema": {"type": "object", "properties": {"path": _PATH, "old_text": {"type": "string"}, "new_text": {"type": "string"},
+                                                      "replace_all": {"type": "boolean"}},
+                     "required": ["path", "old_text", "new_text"]}},
+    {"name": "source_delete",
+     "description": "Delete a source file.",
+     "inputSchema": {"type": "object", "properties": {"path": _PATH}, "required": ["path"]}},
+    {"name": "source_diff",
+     "description": "Show your uncommitted changes to the source code.",
+     "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "source_publish",
+     "description": "Commit your source changes and push them to the user's GitHub repo. That starts a build (about 10 minutes); "
+                    "when it succeeds the helper installs it and the user restarts Geometry Dash. Bumps the mod version if you didn't.",
+     "inputSchema": {"type": "object", "properties": {"message": {"type": "string", "description": "commit message: what and why"}},
+                     "required": ["message"]}},
+    {"name": "source_build_status",
+     "description": "Wait (up to 'wait' seconds, max 150) for the GitHub build of your last publish and report the result, "
+                    "with compiler/test errors if it failed. Call repeatedly until it's completed.",
+     "inputSchema": {"type": "object", "properties": {"commit": {"type": "string"}, "wait": {"type": "integer"}}}},
+    {"name": "source_restore",
+     "description": "Undo source changes that broke things: puts mod/, helper/ and tests/ back to the last version that started "
+                    "fine (or a given commit) as a new commit, and pushes it. Discards unpublished edits.",
+     "inputSchema": {"type": "object", "properties": {"commit": {"type": "string"}, "reason": {"type": "string"}},
+                     "required": ["reason"]}},
+    {"name": "sdk_search",
+     "description": "Search the Geode SDK headers (geode/loader/include/...) and GD bindings (bindings/bindings/2.2091/*.bro, "
+                    "which list every GD class, member and function the mod can use) with a regex. Use this to get APIs right.",
+     "inputSchema": {"type": "object", "properties": {"pattern": {"type": "string"}, "glob": {"type": "string"},
+                                                      "limit": {"type": "integer"}}, "required": ["pattern"]}},
+    {"name": "sdk_read",
+     "description": "Read a Geode SDK / bindings file found with sdk_search (path as shown there).",
+     "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}, "offset": {"type": "integer"},
+                                                      "limit": {"type": "integer"}}, "required": ["path"]}},
+]
+TOOLS = TOOLS + SOURCE_TOOLS
+
+SOURCE_TOOL_LABELS = {
+    "source_files": lambda a: "looking through the mod's code",
+    "source_read": lambda a: f"reading {a.get('path', 'code')}",
+    "source_search": lambda a: "searching the mod's code",
+    "source_write": lambda a: f"writing {a.get('path', 'a file')}",
+    "source_edit": lambda a: f"editing {a.get('path', 'a file')}",
+    "source_delete": lambda a: f"deleting {a.get('path', 'a file')}",
+    "source_diff": lambda a: "reviewing its code changes",
+    "source_publish": lambda a: "publishing a mod update to GitHub",
+    "source_build_status": lambda a: "waiting for the mod to build",
+    "source_restore": lambda a: "restoring the last working version of the mod",
+    "sdk_search": lambda a: "looking up Geode APIs",
+    "sdk_read": lambda a: "reading Geode headers",
+}
+
+
+def call_dev_tool(helper, job, name: str, args: dict):
+    import devtools  # local import: keeps live.py usable without git
+    dev = getattr(helper, "dev", None)
+    if dev is None:
+        return text("Changing the mod isn't available in this helper.", True)
+    try:
+        if name.startswith("sdk_"):
+            ok, why = dev.available()
+            if not ok:
+                return text(why, True)
+            if name == "sdk_search":
+                return text(dev.sdk_search(str(args.get("pattern", "")), str(args.get("glob") or ""), args.get("limit") or 60))
+            return text(dev.sdk_read(str(args.get("path", "")), args.get("offset") or 1, args.get("limit") or 300))
+        dev.ensure(job.id)
+        if name == "source_files":
+            return text(dev.files(str(args.get("folder") or ""), str(args.get("pattern") or "")))
+        if name == "source_read":
+            return text(dev.read(str(args.get("path", "")), args.get("offset") or 1, args.get("limit") or 400))
+        if name == "source_search":
+            return text(dev.search(str(args.get("pattern", "")), str(args.get("glob") or ""), args.get("limit") or 80))
+        if name == "source_write":
+            job.source_changed = True
+            return text(dev.write(str(args.get("path", "")), args.get("content")))
+        if name == "source_edit":
+            job.source_changed = True
+            return text(dev.edit(str(args.get("path", "")), str(args.get("old_text", "")), str(args.get("new_text", "")),
+                                 bool(args.get("replace_all"))))
+        if name == "source_delete":
+            job.source_changed = True
+            return text(dev.delete(str(args.get("path", ""))))
+        if name == "source_diff":
+            return text(dev.diff())
+        if name == "source_publish":
+            res = dev.publish(str(args.get("message", "")))
+            job.published = res.get("commit", "")
+            return text(res)
+        if name == "source_build_status":
+            return text(dev.build_status(str(args.get("commit") or ""), args.get("wait") if args.get("wait") is not None else 120))
+        if name == "source_restore":
+            commit = str(args.get("commit") or helper.cfg.get("known_good_commit") or "")
+            if not commit and getattr(helper, "updater", None):
+                commit = helper.updater.installed_mod_commit if not helper.updater.pending else ""
+            return text(dev.restore(commit, str(args.get("reason") or "")))
+        return text(f"Unknown tool {name}", True)
+    except devtools.DevError as e:
+        return text(f"Error: {e}", True)
+    except OSError as e:
+        return text(f"Error: {e}", True)
 
 
 def _j(x) -> str:
@@ -394,6 +589,8 @@ def summarize_run(job: Job, res: dict) -> dict:
 def call_tool(helper, job: Job, name: str, args: dict):
     """Returns (content_list, is_error)."""
     job.tool_calls += 1
+    if name.startswith("source_") or name.startswith("sdk_"):
+        return call_dev_tool(helper, job, name, args)
     try:
         if name == "level_info":
             info = job.command("info", {})
@@ -579,9 +776,42 @@ def call_tool(helper, job: Job, name: str, args: dict):
                 content.append({"type": "image", "data": r["data"], "mimeType": r["mime"]})
             return content, False
 
+        if name == "run_script":
+            code = args.get("code")
+            if not isinstance(code, str) or not code.strip():
+                raise LevelError("code must be Lua source")
+            dry = bool(args.get("dry_run"))
+            res = job.command("script", script_args(job, {"code": code, "name": "script", "dry_run": dry}), timeout=120)
+            if res.get("script_error"):
+                err = {"error": res["script_error"]}
+                if res.get("output"):
+                    err["output"] = res["output"]
+                return text(err, True)
+            if not dry:
+                record_script(job, res)
+            return text(script_report(job, res, applied=not dry))
+
         if name == "create_tool":
             recipe = RE.validate_recipe(args.get("recipe"))
             msg = {"saved": recipe["id"], "label": recipe["label"]}
+            if "script" in recipe:
+                chk = job.command("script_check", {"code": recipe["script"], "name": recipe["id"]})
+                if chk.get("script_error"):
+                    return text(f"Error: the script doesn't compile: {chk['script_error']}", True)
+                try:
+                    res = job.command("script", script_args(job, {"tool": recipe, "params": args.get("test_params") or {},
+                                                                  "dry_run": True, "name": recipe["id"]}), timeout=120)
+                    if res.get("script_error"):
+                        msg["dry_run_error"] = res["script_error"]
+                        if res.get("output"):
+                            msg["dry_run_output"] = res["output"]
+                    else:
+                        msg["dry_run"] = script_report(job, res, applied=False)
+                except LiveError as e:
+                    msg["note"] = f"Saved, but couldn't dry-run ({e})."
+                job.tool_upserts[recipe["id"]] = recipe
+                job.tool_deletes.discard(recipe["id"])
+                return text(msg)
             try:
                 sel, view = _selection(job)
                 if sel or recipe["selection"] == "none":
@@ -606,6 +836,21 @@ def call_tool(helper, job: Job, name: str, args: dict):
                 if recipe is None:
                     return text(f"No tool with id '{tid}'.", True)
             recipe = RE.validate_recipe(recipe)
+            if "script" in recipe:
+                apply = bool(args.get("apply"))
+                res = job.command("script", script_args(job, {"tool": recipe, "params": args.get("params") or {},
+                                                              "dry_run": not apply, "name": recipe["id"]}), timeout=120)
+                if res.get("script_error"):
+                    err = {"error": res["script_error"]}
+                    if res.get("output"):
+                        err["output"] = res["output"]
+                    return text(err, True)
+                if apply:
+                    record_script(job, res)
+                out = script_report(job, res, applied=apply)
+                if args.get("uids"):
+                    out["note"] = "Script tools work on the user's selection (gd.selected()); uids were ignored."
+                return text(out)
             sel, view = _selection(job, args.get("uids"))
             res = RE.run_recipe(recipe, args.get("params"), sel, view, {"max_new": job.max_new}, seed=None)
             out = summarize_run(job, res)
@@ -725,6 +970,10 @@ def describe_tool_use(name: str, inp: dict) -> str:
             return f"looking up objects for '{inp.get('query', '')}'"
         if short == "revert_my_changes":
             return "undoing its changes"
+        if short == "run_script":
+            return "testing a script" if inp.get("dry_run") else "running a script"
+        if short in SOURCE_TOOL_LABELS:
+            return SOURCE_TOOL_LABELS[short](inp)
     except Exception:  # noqa: BLE001
         pass
     return short.replace("_", " ")

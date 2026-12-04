@@ -184,6 +184,35 @@ def main():
         assert code == 400 and "unsupported" in r["error"], r
         print("reference images OK")
 
+        # 5b) Lua scripts: run_script (dry run, live with aliases, errors), script tools
+        mod = new_mod()
+        res, log = chat(mod, "script")
+        assert log["script_dry"]["would_add"] == 2 and log["script_dry"]["output"] == "hi\n", log["script_dry"]
+        assert len(log["script_dry"]["sample_added"]) == 2
+        dry_call, live_call = mod.script_calls[0], mod.script_calls[1]
+        assert dry_call["dry_run"] and not live_call["dry_run"]
+        # the edited object (handle 102) was replaced before; the script got the alias to its real uid
+        assert live_call["aliases"].get("102"), live_call
+        sc = log["script"]
+        assert sc["add"] == 2 and sc["change"] == 1 and sc["delete"] == 1 and sc["output"] == "hello\n", sc
+        assert log["after_script"]["objects"][0]["uid"] == 102, log["after_script"]  # still reachable by its handle
+        err, is_err = log["script_error"]
+        assert is_err and "nil value" in err["error"] and err["output"] == "before\n", log["script_error"]
+        assert log["script_tool"]["saved"] == "pairs" and "dry_run" in log["script_tool"], log["script_tool"]
+        bad, bad_err = log["script_tool_bad"]
+        assert bad_err and "doesn't compile" in bad, bad
+        assert log["script_tool_run"]["add"] == 1, log["script_tool_run"]
+        tool_call = mod.script_calls[-1]
+        assert tool_call["tool"]["id"] == "pairs" and tool_call["params"] == {"g": 4}
+        saved = {t["id"]: t for t in res["tools"]["upsert"]}
+        assert saved["pairs"]["params"][0] == {"id": "g", "label": "g", "type": "group", "default": 0, "count": 2,
+                                               "button": {"label": "Next", "call": "next_free"}}, saved["pairs"]
+        assert "broken" not in saved
+        assert res["summary"]["added"] == 3 and res["summary"]["deleted"] == 1, res["summary"]
+        src, src_err = log["source_unavailable"]
+        assert src_err, log["source_unavailable"]   # no git repo configured in the test helper
+        print("scripts OK")
+
         # 6) revert
         mod = new_mod()
         before = dict(mod.objects)

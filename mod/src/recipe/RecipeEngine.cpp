@@ -4,6 +4,7 @@
 #include "RecipeEngine.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <charconv>
 #include <cmath>
 #include <optional>
@@ -686,6 +687,14 @@ bool compileRecipe(matjson::Value const& json, Recipe& out, std::string& error) 
         if (std::find_if(std::begin(COLORS), std::end(COLORS), [&](char const* c) { return r.color == c; }) == std::end(COLORS))
             throw RecipeError("color must be one of green, cyan, pink, orange, gray, blue, magenta, salmon");
 
+        bool hasScript = json.contains("script");
+        if (hasScript) {
+            auto const& sc = json["script"];
+            if (!sc.isString() || sc.asString().unwrap().empty() || sc.asString().unwrap().size() > MAX_SCRIPT)
+                throw RecipeError("script must be Lua source text (1-" + std::to_string(MAX_SCRIPT) + " characters)");
+            if (json.contains("run")) throw RecipeError("a tool has either a script or run actions, not both");
+            r.script = sc.asString().unwrap();
+        }
         auto const& params = json["params"];
         if (!params.isNull()) {
             if (!params.isArray() || params.size() > 8) throw RecipeError("params must be a list of at most 8 params");
@@ -697,8 +706,8 @@ bool compileRecipe(matjson::Value const& json, Recipe& out, std::string& error) 
                 info.id = getStr(p, "id", "");
                 if (!seen.insert(info.id).second) throw RecipeError("duplicate param '" + info.id + "'");
                 info.type = p.contains("type") ? getStr(p, "type", "") : "number";
-                if (info.type != "number" && info.type != "int" && info.type != "bool" && info.type != "text")
-                    throw RecipeError("param '" + info.id + "': type must be one of number, int, bool, text");
+                if (info.type != "number" && info.type != "int" && info.type != "bool" && info.type != "text" && info.type != "group")
+                    throw RecipeError("param '" + info.id + "': type must be one of number, int, bool, text, group");
                 info.label = p.contains("label") ? getStr(p, "label", "") : info.id;
                 if (info.label.empty() || info.label.size() > 24) throw RecipeError("param '" + info.id + "': label must be 1-24 characters");
                 if (p.contains("default")) info.defaultValue = p["default"];
@@ -709,25 +718,47 @@ bool compileRecipe(matjson::Value const& json, Recipe& out, std::string& error) 
                     if (!d.isBool() && !d.isNumber()) throw RecipeError("param '" + info.id + "': default must be true/false");
                     info.defaultValue = matjson::Value(d.isBool() ? d.asBool().unwrapOr(false) : d.asDouble().unwrapOr(0) != 0);
                 }
-                if ((info.type == "number" || info.type == "int") && !d.isNumber())
+                bool numeric = info.type == "number" || info.type == "int" || info.type == "group";
+                if (numeric && !d.isNumber())
                     throw RecipeError("param '" + info.id + "': default must be a number");
                 for (char const* bound : {"min", "max"}) {
                     if (!p.contains(bound)) continue;
                     auto const& b = p[bound];
-                    if ((info.type != "number" && info.type != "int") || !b.isNumber())
-                        throw RecipeError("param '" + info.id + "': " + bound + " must be a number (only for number/int params)");
+                    if (!numeric || !b.isNumber())
+                        throw RecipeError("param '" + info.id + "': " + bound + " must be a number (only for number/int/group params)");
                     if (bound[1] == 'i') { info.hasMin = true; info.min = b.asDouble().unwrapOr(0); }
                     else { info.hasMax = true; info.max = b.asDouble().unwrapOr(0); }
+                }
+                if (p.contains("count")) {
+                    auto const& c = p["count"];
+                    double cv = c.isNumber() ? c.asDouble().unwrapOr(0) : 0;
+                    if (info.type != "group" || !c.isNumber() || std::floor(cv) != cv || cv < 1 || cv > 10)
+                        throw RecipeError("param '" + info.id + "': count must be 1-10 (only for group params)");
+                    info.count = static_cast<int>(cv);
+                }
+                if (p.contains("button")) {
+                    auto const& b = p["button"];
+                    if (!hasScript) throw RecipeError("param '" + info.id + "': buttons are only for script tools");
+                    auto label = b.isObject() && b["label"].isString() ? b["label"].asString().unwrap() : std::string();
+                    auto call = b.isObject() && b["call"].isString() ? b["call"].asString().unwrap() : std::string();
+                    bool callOk = !call.empty() && !std::isdigit(static_cast<unsigned char>(call[0])) &&
+                        std::all_of(call.begin(), call.end(), [](char ch) { return std::isalnum(static_cast<unsigned char>(ch)) || ch == '_'; });
+                    if (label.empty() || label.size() > 14 || !callOk)
+                        throw RecipeError("param '" + info.id + "': button needs a label (1-14 characters) and call (a function name)");
+                    info.buttonLabel = label;
+                    info.buttonCall = call;
                 }
                 r.params.push_back(std::move(info));
             }
         }
-        auto const& run = json["run"];
-        if (!run.isArray() || run.size() == 0) throw RecipeError("run must be a non-empty list of actions");
-        int counter = 0;
-        auto compiled = std::make_shared<CompiledRecipe>();
-        compiled->run = compileActions(run, "run", 0, counter);
-        r.compiled = std::move(compiled);
+        if (!hasScript) {
+            auto const& run = json["run"];
+            if (!run.isArray() || run.size() == 0) throw RecipeError("run must be a non-empty list of actions (or give a script)");
+            int counter = 0;
+            auto compiled = std::make_shared<CompiledRecipe>();
+            compiled->run = compileActions(run, "run", 0, counter);
+            r.compiled = std::move(compiled);
+        }
         out = std::move(r);
         return true;
     }
@@ -1212,10 +1243,27 @@ static std::map<std::string, Value> coerceParams(Recipe const& recipe, matjson::
         else if (v.isBool()) x = v.asBool().unwrapOr(false) ? 1.0 : 0.0;
         else x = fallback();
         if (!std::isfinite(x)) x = fallback();
-        if (p.type == "int") x = std::trunc(x);
+        if (p.type == "int" || p.type == "group") x = std::trunc(x);
         if (p.hasMin) x = std::max(x, p.min);
         if (p.hasMax) x = std::min(x, p.max);
         out[p.id] = x;
+    }
+    return out;
+}
+
+matjson::Value scriptParams(Recipe const& recipe, matjson::Value const& given) {
+    auto coerced = coerceParams(recipe, given);
+    auto out = matjson::Value::object();
+    for (auto const& p : recipe.params) {
+        auto it = coerced.find(p.id);
+        if (it == coerced.end()) continue;
+        if (auto d = std::get_if<double>(&it->second)) {
+            if (p.type == "bool") out[p.id] = *d != 0;
+            else out[p.id] = *d;
+        }
+        else if (auto str = std::get_if<std::string>(&it->second)) {
+            out[p.id] = *str;
+        }
     }
     return out;
 }

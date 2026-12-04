@@ -59,6 +59,11 @@ public:
     bool hasWorkArea() const { return m_workArea.has_value(); }
     void goToWork();
 
+    // Mod backups kept by the helper (Tools > Versions).
+    void fetchVersions(geode::Function<void(matjson::Value)> cb);
+    void restoreVersion(std::string const& file);
+    void resumeUpdates();
+
     // Called by the editor hooks.
     void onEditorOpened(LevelEditorLayer* lel);
 
@@ -130,7 +135,9 @@ private:
     geode::async::TaskHolder<geode::utils::web::WebResponse> m_cmdTask;
     geode::async::TaskHolder<geode::utils::web::WebResponse> m_miscTask;
     geode::async::TaskHolder<geode::utils::web::WebResponse> m_helloTask;
+    geode::async::TaskHolder<geode::utils::web::WebResponse> m_versionsTask;
     bool m_helloSent = false;
+    intmax_t m_rollbackNoted = 0;
     std::string m_updateNoted;
 };
 

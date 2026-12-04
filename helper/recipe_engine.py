@@ -510,7 +510,8 @@ def serialize_object(props: "OrderedDict[str, str]") -> str:
 # --------------------------------------------------------------------------
 # Validation
 # --------------------------------------------------------------------------
-PARAM_TYPES = ("number", "int", "bool", "text")
+PARAM_TYPES = ("number", "int", "bool", "text", "group")
+MAX_SCRIPT = 100000
 BUTTON_COLORS = ("green", "cyan", "pink", "orange", "gray", "blue", "magenta", "salmon")
 
 
@@ -612,6 +613,11 @@ def validate_recipe(recipe) -> dict:
     color = recipe.get("color", "cyan")
     if color not in BUTTON_COLORS:
         raise RecipeError(f"color must be one of {', '.join(BUTTON_COLORS)}")
+    script = recipe.get("script")
+    if script is not None and (not isinstance(script, str) or not (1 <= len(script) <= MAX_SCRIPT)):
+        raise RecipeError(f"script must be Lua source text (1-{MAX_SCRIPT} characters)")
+    if script is not None and "run" in recipe:
+        raise RecipeError("a tool has either a script or run actions, not both")
     params = recipe.get("params", [])
     if not isinstance(params, list) or len(params) > 8:
         raise RecipeError("params must be a list of at most 8 params")
@@ -645,18 +651,35 @@ def validate_recipe(recipe) -> dict:
         np = {"id": pid, "label": plabel, "type": ptype, "default": default}
         for bound in ("min", "max"):
             if bound in p:
-                if ptype not in ("number", "int") or isinstance(p[bound], bool) or not isinstance(p[bound], (int, float)):
-                    raise RecipeError(f"param '{pid}': {bound} must be a number (only for number/int params)")
+                if ptype not in ("number", "int", "group") or isinstance(p[bound], bool) or not isinstance(p[bound], (int, float)):
+                    raise RecipeError(f"param '{pid}': {bound} must be a number (only for number/int/group params)")
                 np[bound] = p[bound]
+        if "count" in p:
+            c = p["count"]
+            if ptype != "group" or isinstance(c, bool) or not isinstance(c, int) or not (1 <= c <= 10):
+                raise RecipeError(f"param '{pid}': count must be 1-10 (only for group params)")
+            np["count"] = c
+        if "button" in p:
+            b = p["button"]
+            if script is None:
+                raise RecipeError(f"param '{pid}': buttons are only for script tools")
+            if not isinstance(b, dict) or not isinstance(b.get("label"), str) or not (1 <= len(b["label"]) <= 14) \
+                    or not isinstance(b.get("call"), str) or not IDENT_RE.match(b["call"]):
+                raise RecipeError(f"param '{pid}': button needs a label (1-14 characters) and call (a function name)")
+            np["button"] = {"label": b["label"], "call": b["call"]}
         norm_params.append(np)
-    run = recipe.get("run")
-    if not isinstance(run, list) or not run:
-        raise RecipeError("run must be a non-empty list of actions")
-    _validate_actions(run, "run", 0, [0])
     out = {
         "id": rid, "name": name, "label": label, "description": desc,
-        "selection": sel, "color": color, "params": norm_params, "run": run,
+        "selection": sel, "color": color, "params": norm_params,
     }
+    if script is not None:
+        out["script"] = script
+    else:
+        run = recipe.get("run")
+        if not isinstance(run, list) or not run:
+            raise RecipeError("run must be a non-empty list of actions (or give a script)")
+        _validate_actions(run, "run", 0, [0])
+        out["run"] = run
     if icon is not None:
         out["icon"] = icon
     return out
@@ -682,7 +705,7 @@ def coerce_params(recipe: dict, given: dict | None) -> dict:
             x = float(p.get("default", 0))
         if not math.isfinite(x):
             x = float(p.get("default", 0))
-        if ptype == "int":
+        if ptype in ("int", "group"):
             x = float(math.trunc(x))
         if "min" in p:
             x = max(x, float(p["min"]))

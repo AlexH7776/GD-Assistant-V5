@@ -54,24 +54,34 @@ struct RunResult {
 struct ParamInfo {
     std::string id;
     std::string label;
-    std::string type; // number | int | bool | text
+    std::string type; // number | int | bool | text | group
     matjson::Value defaultValue;
     bool hasMin = false, hasMax = false;
     double min = 0, max = 0;
+    int count = 1;                 // group params: how many adjacent free groups "Next free" finds
+    std::string buttonLabel;       // script tools: a button next to the field...
+    std::string buttonCall;        // ...that calls this Lua function
 };
 
 struct CompiledRecipe; // opaque
+
+constexpr size_t MAX_SCRIPT = 100000;
 
 struct Recipe {
     std::string id, name, label, description, selection, color;
     int icon = 0;
     std::vector<ParamInfo> params;
+    std::string script;                     // Lua source for script tools (no `run` then)
     matjson::Value json;                    // the original recipe JSON
     std::shared_ptr<CompiledRecipe> compiled;
 };
 
 // Validates + compiles. On failure returns false and sets `error`.
 bool compileRecipe(matjson::Value const& json, Recipe& out, std::string& error);
+
+// A tool's parameter values, checked and clamped like for a run (bool params
+// become true/false). Used for script tools.
+matjson::Value scriptParams(Recipe const& recipe, matjson::Value const& given);
 
 // Runs a compiled recipe. On failure returns false and sets `error`.
 bool runRecipe(

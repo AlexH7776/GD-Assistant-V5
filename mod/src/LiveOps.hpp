@@ -49,4 +49,7 @@ matjson::Value revert(ChangeRecord& rec, LevelEditorLayer* lel, std::map<int, in
 // Applies a uid remap from revert() to an older record.
 void remapRecord(ChangeRecord& rec, std::map<int, int> const& remap);
 
+// Sets a color channel (start color) and refreshes the level's colors.
+void setChannelColor(LevelEditorLayer* lel, int id, cocos2d::ccColor3B color, float opacity, bool blending);
+
 } // namespace cgd::live

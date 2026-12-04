@@ -27,6 +27,8 @@ def R(run, **kw):
 
 
 CASES = [
+    ("group_param", R([{"do": "add", "props": {"id": 1, "x": "g", "y": 0, "groups": "str(g) + '.' + str(g + 1)"}}],
+                      params=[{"id": "g", "type": "group", "default": 1, "count": 2, "min": 1}]), {"g": "3.7"}, [], None),
     ("add_basic", R([{"do": "add", "props": {"id": 1, "x": 15, "y": "15+30"}}]), {}, [], None),
     ("precedence", R([{"do": "add", "props": {"id": 1, "x": "2+3*4-6/3", "y": "(2+3)*4 % 7", "6": "-2*-3", "32": "1/3"}}]), {}, [], None),
     ("string_concat", R([{"do": "add", "props": {"id": 914, "x": 0, "y": 0, "text": "'a' + 1 + 2.5", "57": "1 + '.' + 2"}}]), {}, [], None),
@@ -111,6 +113,17 @@ VALIDATION = [
     ("long_label", {"id": "a", "name": "x", "label": "this label is way too long", "run": [{"do": "add", "props": {"id": 1}}]}, "label"),
     ("bad_param_type", {"id": "a", "name": "x", "params": [{"id": "p", "type": "color"}], "run": [{"do": "add", "props": {"id": 1}}]}, "type must be"),
     ("ok_minimal", {"id": "ok-1", "name": "Fine", "run": [{"do": "add", "props": {"id": 1}}]}, None),
+    ("script_ok", {"id": "s", "name": "S", "script": "function run(p) end",
+                   "params": [{"id": "g", "type": "group", "count": 2, "button": {"label": "Next", "call": "next_free"}}]}, None),
+    ("script_and_run", {"id": "s", "name": "S", "script": "x = 1", "run": [{"do": "add", "props": {"id": 1}}]}, "either a script"),
+    ("empty_script", {"id": "s", "name": "S", "script": ""}, "script must be"),
+    ("button_needs_script", {"id": "s", "name": "S", "params": [{"id": "g", "button": {"label": "Go", "call": "f"}}],
+                             "run": [{"do": "add", "props": {"id": 1}}]}, "only for script tools"),
+    ("bad_button", {"id": "s", "name": "S", "script": "x = 1", "params": [{"id": "g", "button": {"label": "Go", "call": "1f"}}]},
+     "button needs"),
+    ("count_not_group", {"id": "s", "name": "S", "script": "x = 1", "params": [{"id": "g", "type": "int", "count": 2}]},
+     "count must be"),
+    ("no_run_no_script", {"id": "s", "name": "S"}, "or give a script"),
 ]
 
 

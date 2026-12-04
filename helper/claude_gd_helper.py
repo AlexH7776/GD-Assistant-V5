@@ -39,10 +39,12 @@ if HERE not in sys.path:
 
 import recipe_engine as RE  # noqa: E402
 import images  # noqa: E402
+import backups  # noqa: E402
+import devtools  # noqa: E402
 import live  # noqa: E402
 import updater  # noqa: E402
 
-VERSION = "2.2.0"
+VERSION = "2.4.0"
 DEFAULT_PORT = 47823
 MOD_HEADER = "X-Claude-GD"
 
@@ -80,6 +82,15 @@ DEFAULT_CONFIG = OrderedDict([
     ("update_repo", ""),
     ("mods_dir", ""),
     ("installed_mod_tree", ""),
+    ("installed_mod_version", ""),
+    ("installed_mod_commit", ""),
+    ("known_good_commit", ""),
+    ("bad_mod_trees", []),
+    ("pending_mod", None),
+    ("bad_helper_commit", ""),
+    ("allow_self_modify", True),
+    ("source_dir", ""),
+    ("source_branch", "main"),
 ])
 
 
@@ -192,6 +203,7 @@ class Helper:
         self.appdir = appdir
         self.token = token
         self.updater: "updater.Updater | None" = None
+        self.dev: "devtools.Dev | None" = None
         self.lock = threading.Lock()
         self.current: live.Job | None = None
         self.jobs: "OrderedDict[str, live.Job]" = OrderedDict()
@@ -234,9 +246,31 @@ class Helper:
             "needs_catalog": not self.catalog,
             "has_session": bool(self.session_id),
             "update": self.updater.state() if self.updater else None,
+            "self_modify": self.dev.available()[0] if self.dev else False,
         }
 
     # ---------------- jobs ----------------
+    def versions(self) -> dict:
+        u = self.updater
+        return {"backups": u.backups.listing() if u and u.backups else [],
+                "installed": u.installed_mod_version if u else "",
+                "rolled_back": u.rolled_back if u else None,
+                "paused_builds": len(u.bad_mod_trees) if u else 0}
+
+    def rollback(self, body: dict) -> dict:
+        u = self.updater
+        if not u or not u.backups:
+            raise RuntimeError("backups aren't available")
+        entry = None
+        if body.get("file"):
+            entry = u.backups.by_file(str(body["file"]))
+        elif body.get("n"):
+            entry = u.backups.by_number(int(body["n"]))
+        if body.get("file") or body.get("n"):
+            if entry is None:
+                raise ValueError("no such backup")
+        return u.roll_back(reason=str(body.get("reason") or "restored by the user"), automatic=False, entry=entry)
+
     def start(self, payload: dict) -> live.Job:
         message = str(payload.get("message", "")).strip()
         attachments = payload.get("attachments") or []
@@ -269,6 +303,13 @@ class Helper:
                 effort = ""
             if effort:
                 message = f"[{EFFORT[effort]['note']}]\n\n{message}"
+            note = self.updater.take_rollback_note() if self.updater else None
+            if note:
+                how = "automatically" if note.get("automatic") else "by the user"
+                message = (f"[Note from the helper: the mod was rolled back {how} from {note.get('from')} "
+                           f"(commit {str(note.get('from_commit') or '?')[:10]}) to {note.get('to')}. "
+                           f"Reason: {note.get('reason')}\nIf one of your source changes caused this, fix it (and tell "
+                           f"the user what happened) before changing anything else.]\n\n{message}")
             job = live.Job(message, payload.get("tools") or [], model, max(100, min(max_new, 200000)))
             job.effort = effort
             self.current = job
@@ -605,12 +646,14 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, f"GD Build Assistant helper {VERSION} is running.", "text/plain; charset=utf-8")
         if u.path == "/mcp":
             return self._send(405, {"error": "use POST"}, headers={"Allow": "POST"})
-        if u.path not in ("/status", "/job"):
+        if u.path not in ("/status", "/job", "/versions"):
             return self._send(404, {"error": "not found"})
         if not self._mod_ok():
             return self._send(403, {"error": "missing mod header"})
         if u.path == "/status":
             return self._send(200, self.helper.status())
+        if u.path == "/versions":
+            return self._send(200, self.helper.versions())
         if u.path == "/job":
             q = parse_qs(u.query)
             jid = (q.get("id") or [""])[0]
@@ -687,8 +730,17 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"ok": True, "count": len(cat)})
         if u.path == "/hello":
             if h.updater:
-                h.updater.set_mods_dir(str(body.get("mods_dir") or ""))
+                h.updater.hello(str(body.get("mods_dir") or ""), str(body.get("mod_version") or ""))
             return self._send(200, h.status())
+        if u.path == "/rollback":
+            try:
+                return self._send(200, {"ok": True, **h.rollback(body)})
+            except (RuntimeError, ValueError) as e:
+                return self._send(400, {"error": str(e)})
+        if u.path == "/resume":
+            if h.updater:
+                h.updater.resume()
+            return self._send(200, {"ok": True})
         if u.path == "/cancel":
             return self._send(200, {"ok": h.cancel()})
         if u.path == "/reset":
@@ -734,21 +786,36 @@ def main(argv=None) -> int:
     helper = Helper(cfg, adir, secrets.token_hex(16))
     Handler.helper = helper
     cfg_path = os.path.join(adir, "config.json")
-    try:
-        httpd = ThreadingHTTPServer(("127.0.0.1", int(cfg["port"])), Handler)
-    except OSError as e:
-        log(f"Couldn't listen on port {cfg['port']}: {e}. Is the helper already running?")
-        if os.name == "nt" and getattr(sys, "frozen", False):
-            input("Press Enter to close...")
-        return 1
+    httpd = None
+    for attempt in range(20):   # after an auto-update, the old helper may still be letting go of the port
+        try:
+            httpd = ThreadingHTTPServer(("127.0.0.1", int(cfg["port"])), Handler)
+            break
+        except OSError as e:
+            if attempt == 19:
+                log(f"Couldn't listen on port {cfg['port']}: {e}. Is the helper already running?")
+                if os.name == "nt" and getattr(sys, "frozen", False) and sys.stdin and sys.stdin.isatty():
+                    input("Press Enter to close...")
+                return 1
+            time.sleep(0.5)
     httpd.daemon_threads = True
+    restarting = threading.Event()
+
+    def stop_for_restart():
+        restarting.set()
+        httpd.shutdown()
+        httpd.server_close()
 
     helper.updater = updater.Updater(
         cfg, updater.read_build_info(resource_path("build_info.json")), log,
-        save_setting=lambda k, v: save_setting(cfg_path, k, v),
+        save_setting=lambda k, v: (cfg.__setitem__(k, v), save_setting(cfg_path, k, v)),
         is_busy=lambda: bool(helper.current and helper.current.state == "running"),
-        shutdown=httpd.server_close,
+        shutdown=stop_for_restart,
+        backups=backups.Backups(adir, log),
+        port=int(cfg["port"]),
     )
+    helper.dev = devtools.Dev(cfg, adir, log, helper.updater.repo, get_updater=lambda: helper.updater)
+    threading.Thread(target=helper.dev.prefetch, daemon=True).start()
 
     log(f"GD Build Assistant helper {VERSION} listening on http://127.0.0.1:{cfg['port']}")
     log(f"Data folder: {adir}")
@@ -758,15 +825,55 @@ def main(argv=None) -> int:
     else:
         log("WARNING: Claude Code wasn't found. Install it from https://code.claude.com, sign in, then restart this helper.")
     helper.updater.start()
-    log("Keep this window open while you build. Press Ctrl+C to quit.")
+    start_console(helper)
+    log("Keep this window open while you build. Press Ctrl+C to quit. Type 'help' for backup commands.")
     try:
         httpd.serve_forever(poll_interval=0.5)
     except KeyboardInterrupt:
         pass
     finally:
-        helper.cancel()
-        httpd.server_close()
+        if not restarting.is_set():
+            helper.cancel()
+            httpd.server_close()
+    while restarting.is_set():   # the updater is starting the new helper and exits this process
+        time.sleep(1)
     return 0
+
+
+def start_console(helper: "Helper") -> None:
+    """Commands typed into the helper window: versions, rollback N, resume, help."""
+    if not sys.stdin or not sys.stdin.isatty():
+        return
+
+    def loop():
+        for line in sys.stdin:
+            cmd = line.strip().split()
+            if not cmd:
+                continue
+            try:
+                if cmd[0] in ("help", "?"):
+                    log("Commands: versions (list mod backups), rollback [N] (put backup N back; default: the newest "
+                        "that worked), resume (allow rolled-back builds again)")
+                elif cmd[0] == "versions":
+                    v = helper.versions()
+                    log(f"Installed: {v['installed'] or 'unknown'}")
+                    for b in v["backups"]:
+                        log(f"  {b['n']}. {b['version']}  {b['saved_at']}  {'(worked)' if b['known_good'] else ''}")
+                    if not v["backups"]:
+                        log("  (no backups yet)")
+                elif cmd[0] == "rollback":
+                    body = {"n": int(cmd[1])} if len(cmd) > 1 else {}
+                    info = helper.rollback(body)
+                    log(f"Restored {info.get('to')}. Restart Geometry Dash to load it.")
+                elif cmd[0] == "resume":
+                    helper.updater.resume()
+                    log("Rolled-back builds may be installed again.")
+                else:
+                    log(f"Unknown command '{cmd[0]}' (type help)")
+            except Exception as e:  # noqa: BLE001
+                log(f"Error: {e}")
+
+    threading.Thread(target=loop, daemon=True).start()
 
 
 if __name__ == "__main__":

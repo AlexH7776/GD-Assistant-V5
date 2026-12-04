@@ -33,6 +33,7 @@ class FakeMod:
         self.record = {"created": set(), "removed": [], "colors": {}}
         self.log = []
         self.render_methods = []
+        self.script_calls = []
         self.stop = False
 
     def req(self, method, path, body=None):
@@ -127,6 +128,40 @@ class FakeMod:
                 self.record["created"].add(self.next_uid)
                 created[str(r["ref"])] = self.next_uid
             return {"created": created, "missing": missing}
+        if t == "script_check":
+            return {"script_error": "[string]:1: unexpected symbol"} if "SYNTAX" in a.get("code", "") else {}
+        if t == "script":
+            # Not real Lua: '--fake' lines say what the script does, so the helper's bookkeeping can be tested.
+            self.script_calls.append(a)
+            code = a.get("code") or (a.get("tool") or {}).get("script", "")
+            aliases = {int(k): int(v) for k, v in (a.get("aliases") or {}).items()}
+            real = lambda u: aliases.get(int(u), int(u))  # noqa: E731
+            out, remove, replace, add = "", [], [], []
+            for line in code.splitlines():
+                parts = line.strip().split(maxsplit=2)
+                if len(parts) < 2 or parts[0] != "--fake":
+                    continue
+                cmd, rest = parts[1], parts[2] if len(parts) > 2 else ""
+                if cmd == "error":
+                    return {"script_error": "script:3: " + rest, "output": out}
+                if cmd == "print":
+                    out += rest + "\n"
+                if cmd == "add":
+                    add += [{"ref": -(len(add) + i + 1), "data": f"1,1,2,{600 + 30 * i},3,15"} for i in range(int(rest))]
+                if cmd == "replace":
+                    u = real(rest)
+                    replace.append({"uid": u, "data": self.objects[u].replace(",6,", ",6,1") if u in self.objects else ""})
+                if cmd == "remove":
+                    remove.append(real(rest))
+            res = {"output": out, "returned": {"ok": True}, "removed": remove, "replaced": [r["uid"] for r in replace],
+                   "added": len(add), "colors": 0, "area": {"min_x": 600, "max_x": 660, "min_y": 15, "max_y": 15}}
+            if a.get("dry_run"):
+                res["dry_run"] = True
+                res["add_sample"] = [x["data"] for x in add]
+                return res
+            applied = self.execute("apply", {"remove": remove, "replace": replace, "add": add})
+            res["created"], res["missing"] = applied["created"], applied["missing"]
+            return res
         if t == "revert":
             n = 0
             for u in self.record["created"]:

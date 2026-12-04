@@ -16,3 +16,4 @@ This mod needs the **Build Assistant helper** running on the same PC. The helper
 - If you playtest while Claude works, it waits until you stop.
 - The chat's **Effort** button sets how hard Claude works on your messages. **Claude's camera** (mod settings) picks how it takes pictures.
 - Saved tools appear on the **last pages of the Edit tab** and in the chat's **Tools** list.
+- **Tools > Mod versions** lists backups of the mod; restore one if an update misbehaves.

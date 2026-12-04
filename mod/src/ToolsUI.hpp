@@ -25,6 +25,10 @@ public:
 protected:
     bool initParams(Recipe const& recipe);
     void onRun();
+    void onNextFree(std::string const& id, int count);
+    void onScriptButton(std::string const& call);
+    matjson::Value currentParams() const;
+    void setParam(std::string const& id, matjson::Value const& value);
     std::string m_toolId;
     std::vector<std::pair<std::string, geode::TextInput*>> m_inputs;
     std::vector<std::pair<std::string, CCMenuItemToggler*>> m_toggles;

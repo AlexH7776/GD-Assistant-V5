@@ -3,6 +3,7 @@
 #include "LevelBridge.hpp"
 #include "Render.hpp"
 #include "recipe/RecipeEngine.hpp"
+#include "script/GameScript.hpp"
 
 #include <Geode/binding/ColorAction.hpp>
 #include <Geode/binding/EditorUI.hpp>
@@ -13,6 +14,7 @@
 #include <Geode/binding/LevelSettingsObject.hpp>
 
 #include <algorithm>
+#include <charconv>
 #include <unordered_map>
 
 using namespace geode::prelude;
@@ -189,6 +191,11 @@ static void refreshColors(LevelEditorLayer* lel) {
 }
 
 // ---------------------------------------------------------------------------
+void setChannelColor(LevelEditorLayer* lel, int id, ccColor3B color, float opacity, bool blending) {
+    setChannel(lel, id, color, opacity, blending, 0, 0);
+    refreshColors(lel);
+}
+
 void remapRecord(ChangeRecord& rec, std::map<int, int> const& remap) {
     std::unordered_set<int> created;
     for (int uid : rec.created) {
@@ -515,6 +522,106 @@ matjson::Value execute(std::string const& type, matjson::Value const& args, Chan
         refreshColors(lel);
         auto out = matjson::Value::object();
         out["channels_set"] = n;
+        return out;
+    }
+
+    if (type == "script_check") {
+        auto out = matjson::Value::object();
+        auto err = script::checkSyntax(args["code"].asString().unwrapOr(""), args["name"].asString().unwrapOr("script"));
+        if (!err.empty()) out["script_error"] = err;
+        return out;
+    }
+
+    if (type == "script") {
+        script::Options o;
+        std::string code = args["code"].asString().unwrapOr("");
+        o.entry = args["entry"].asString().unwrapOr("");
+        if (args["params"].isObject()) o.params = args["params"];
+        if (args["tool"].isObject()) {
+            // a script tool: run its run(params) (or another of its functions)
+            Recipe recipe;
+            std::string err;
+            if (!compileRecipe(args["tool"], recipe, err)) return error("invalid tool: " + err);
+            if (recipe.script.empty()) return error("that tool isn't a script tool");
+            code = recipe.script;
+            if (o.entry.empty()) o.entry = "run";
+            o.params = scriptParams(recipe, args["params"]);
+        }
+        o.maxNew = std::max<long long>(1, toInt(args["max_new"], 20000));
+        if (args["aliases"].isObject()) {
+            for (auto const& [k, v] : args["aliases"]) {
+                int from = 0;
+                if (std::from_chars(k.data(), k.data() + k.size(), from).ec == std::errc()) o.aliases[from] = toInt(v);
+            }
+        }
+        auto res = script::runInEditor(lel, code, args["name"].asString().unwrapOr("script"), o);
+        auto out = matjson::Value::object();
+        out["output"] = res.output;
+        out["notifications"] = matjson::Value(std::vector<matjson::Value>(res.notifications.begin(), res.notifications.end()));
+        out["returned"] = res.returned;
+        if (!res.ok) {
+            out["script_error"] = res.error;
+            return out;
+        }
+        std::vector<matjson::Value> removed(res.remove.begin(), res.remove.end()), replaced;
+        for (auto const& [uid, data] : res.replace) replaced.push_back(uid);
+        out["removed"] = matjson::Value(std::move(removed));
+        out["replaced"] = matjson::Value(std::move(replaced));
+        out["added"] = static_cast<int>(res.add.size());
+        out["colors"] = static_cast<int>(res.colors.size());
+        {
+            // where the script worked (for "my_work" pictures)
+            bool any = false;
+            double x0 = 0, x1 = 0, y0 = 0, y1 = 0;
+            auto grow = [&](std::string const& data) {
+                auto p = parseObjectString(data);
+                double x = 0, y = 0;
+                if (auto v = p.get("2")) parseNumber(*v, x);
+                if (auto v = p.get("3")) parseNumber(*v, y);
+                if (!any) { x0 = x1 = x; y0 = y1 = y; any = true; }
+                x0 = std::min(x0, x); x1 = std::max(x1, x); y0 = std::min(y0, y); y1 = std::max(y1, y);
+            };
+            for (auto const& [ref, data] : res.add) grow(data);
+            for (auto const& [uid, data] : res.replace) grow(data);
+            if (any) out["area"] = matjson::makeObject({{"min_x", x0}, {"max_x", x1}, {"min_y", y0}, {"max_y", y1}});
+        }
+
+        if (args["dry_run"].asBool().unwrapOr(false)) {
+            out["dry_run"] = true;
+            std::vector<matjson::Value> addSample, replaceSample;
+            for (size_t i = 0; i < res.add.size() && i < 15; ++i) addSample.push_back(res.add[i].second);
+            for (size_t i = 0; i < res.replace.size() && i < 15; ++i) {
+                replaceSample.push_back(matjson::makeObject({{"uid", res.replace[i].first}, {"data", res.replace[i].second}}));
+            }
+            out["add_sample"] = matjson::Value(std::move(addSample));
+            out["replace_sample"] = matjson::Value(std::move(replaceSample));
+            return out;
+        }
+
+        if (!res.remove.empty() || !res.replace.empty() || !res.add.empty()) {
+            std::vector<matjson::Value> rem(res.remove.begin(), res.remove.end()), rep, add;
+            for (auto const& [uid, data] : res.replace) rep.push_back(matjson::makeObject({{"uid", uid}, {"data", data}}));
+            for (auto const& [ref, data] : res.add) add.push_back(matjson::makeObject({{"ref", ref}, {"data", data}}));
+            auto applyArgs = matjson::makeObject({
+                {"remove", matjson::Value(std::move(rem))},
+                {"replace", matjson::Value(std::move(rep))},
+                {"add", matjson::Value(std::move(add))},
+            });
+            auto applied = execute("apply", applyArgs, rec, ctx);
+            if (applied.contains("error")) return applied;
+            out["created"] = applied["created"];
+            out["missing"] = applied["missing"];
+            if (applied.contains("warning")) out["warning"] = applied["warning"];
+        }
+        if (!res.colors.empty()) {
+            std::vector<matjson::Value> chans;
+            for (auto const& [id, c] : res.colors) {
+                chans.push_back(matjson::makeObject({
+                    {"id", id}, {"r", c.r}, {"g", c.g}, {"b", c.b}, {"opacity", c.opacity}, {"blending", c.blending},
+                }));
+            }
+            execute("colors_set", matjson::makeObject({{"channels", matjson::Value(std::move(chans))}}), rec, ctx);
+        }
         return out;
     }
 

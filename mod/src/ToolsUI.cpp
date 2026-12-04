@@ -5,6 +5,8 @@
 #include "Session.hpp"
 #include "TextUtil.hpp"
 #include "ToolStore.hpp"
+#include "VersionsUI.hpp"
+#include "script/GameScript.hpp"
 
 #include <Geode/binding/ButtonSprite.hpp>
 #include <Geode/binding/CCMenuItemSpriteExtra.hpp>
@@ -14,6 +16,7 @@
 #include <Geode/binding/ObjectToolbox.hpp>
 
 #include <random>
+#include <set>
 
 using namespace geode::prelude;
 
@@ -22,11 +25,51 @@ namespace cgd {
 // ---------------------------------------------------------------------------
 // Running tools
 // ---------------------------------------------------------------------------
+static void runScriptTool(LevelEditorLayer* lel, Recipe const& recipe, matjson::Value const& params) {
+    if (recipe.selection == "required") {
+        auto sel = lel->m_editorUI->getSelectedObjects();
+        if (!sel || sel->count() == 0) {
+            Notification::create(recipe.label + ": select some objects first", NotificationIcon::Warning)->show();
+            return;
+        }
+    }
+    script::Options o;
+    o.entry = "run";
+    o.params = scriptParams(recipe, params);
+    o.maxNew = std::max<int64_t>(1, Mod::get()->getSettingValue<int64_t>("max-new-objects"));
+    auto res = script::runInEditor(lel, recipe.script, recipe.id, std::move(o));
+    script::showMessages(res, recipe.label);
+    if (!res.ok) {
+        FLAlertLayer::create(recipe.name.c_str(), displayText(res.error), "OK")->show();
+        return;
+    }
+    bridge::Edits edits;
+    edits.remove = res.remove;
+    edits.replace = res.replace;
+    edits.add = res.add;
+    edits.select = res.select;
+    for (auto const& [id, c] : res.colors) script::setChannelColor(lel, id, c);
+    if (edits.empty()) {
+        if (res.colors.empty() && res.notifications.empty()) {
+            Notification::create(recipe.label + ": nothing to change", NotificationIcon::Info)->show();
+        }
+        return;
+    }
+    auto stats = bridge::apply(lel, edits, Mod::get()->getSettingValue<bool>("select-results"));
+    if (res.notifications.empty()) {
+        Notification::create(fmt::format("{}: {}", recipe.label, stats.summary()), NotificationIcon::Success)->show();
+    }
+}
+
 void runToolNow(Recipe const& recipe, matjson::Value const& params) {
     auto lel = LevelEditorLayer::get();
     if (!lel || !lel->m_editorUI) return;
     if (lel->m_playbackMode != PlaybackMode::Not) {
         Notification::create("Stop the playtest first", NotificationIcon::Warning)->show();
+        return;
+    }
+    if (!recipe.script.empty()) {
+        runScriptTool(lel, recipe, params);
         return;
     }
     auto sel = bridge::selection(lel);
@@ -142,10 +185,17 @@ bool ToolsPopup::initTools() {
     m_scroll->setPosition({19.f, 40.f});
     m_mainLayer->addChild(m_scroll);
 
-    auto hint = fittedLabel("Tool buttons are also on the last pages of the Edit tab.", "chatFont.fnt", .45f, TOOLS_W - 30.f);
+    auto hint = fittedLabel("Tool buttons are also on the last pages of the Edit tab.", "chatFont.fnt", .42f, TOOLS_W - 130.f);
     hint->setColor({190, 200, 220});
-    hint->setPosition({TOOLS_W / 2.f, 20.f});
+    hint->setAnchorPoint({0.f, .5f});
+    hint->setPosition({18.f, 20.f});
     m_mainLayer->addChild(hint);
+
+    auto verSpr = ButtonSprite::create("Mod versions", "goldFont.fnt", "GJ_button_04.png", .8f);
+    verSpr->setScale(.45f);
+    auto verBtn = CCMenuItemExt::createSpriteExtra(verSpr, [](CCMenuItemSpriteExtra*) { VersionsPopup::open(); });
+    verBtn->setPosition({TOOLS_W - 58.f, 20.f});
+    m_buttonMenu->addChild(verBtn);
 
     this->rebuild();
     return true;
@@ -259,10 +309,21 @@ static std::string valueToText(matjson::Value const& v) {
     return "";
 }
 
+// One or two columns of fields (two when there are more than 4, so the popup
+// always fits on screen). Group fields get "Next free"; script tools can add
+// their own button next to a field.
 bool ToolParamsPopup::initParams(Recipe const& recipe) {
-    float rowH = 34.f;
-    float w = 320.f;
-    float h = 112.f + rowH * static_cast<float>(recipe.params.size());
+    size_t n = recipe.params.size();
+    int cols = n > 4 ? 2 : 1;
+    int rows = static_cast<int>((n + cols - 1) / cols);
+    bool anyButton = std::any_of(recipe.params.begin(), recipe.params.end(), [](ParamInfo const& p) {
+        return p.type == "group" || !p.buttonCall.empty();
+    });
+    float const rowH = 34.f;
+    float const colW = cols == 1 ? 300.f : 262.f;
+    float const w = cols == 1 ? 320.f : 544.f;
+    float const h = 112.f + rowH * static_cast<float>(rows);
+    float const btnW = anyButton ? 58.f : 0.f;
     if (!Popup::init(w, h)) return false;
     m_toolId = recipe.id;
     this->setTitle(recipe.name);
@@ -275,11 +336,18 @@ bool ToolParamsPopup::initParams(Recipe const& recipe) {
     }
 
     auto last = ToolStore::get().lastParams(recipe.id);
-    float y = h - 66.f;
-    for (auto const& p : recipe.params) {
-        auto label = fittedLabel(p.label, "bigFont.fnt", .45f, 150.f);
+    for (size_t i = 0; i < n; ++i) {
+        auto const& p = recipe.params[i];
+        int col = static_cast<int>(i) / rows, row = static_cast<int>(i) % rows;
+        float x0 = 10.f + col * colW;
+        float y = h - 66.f - row * rowH;
+        bool text = p.type == "text";
+        float inputW = text ? 104.f : 84.f;
+        float inputX = x0 + colW - btnW - inputW / 2.f - 6.f;
+
+        auto label = fittedLabel(p.label, "bigFont.fnt", .45f, colW - btnW - inputW - 24.f);
         label->setAnchorPoint({0.f, .5f});
-        label->setPosition({22.f, y});
+        label->setPosition({x0 + 10.f, y});
         m_mainLayer->addChild(label);
 
         matjson::Value initial = last.isObject() && last.contains(p.id) ? last[p.id] : p.defaultValue;
@@ -288,26 +356,38 @@ bool ToolParamsPopup::initParams(Recipe const& recipe) {
             bool on = initial.isBool() ? initial.asBool().unwrapOr(false)
                 : (initial.isNumber() ? initial.asDouble().unwrapOr(0) != 0 : valueToText(initial) == "1");
             toggler->toggle(on);
-            toggler->setPosition({w - 70.f, y});
+            toggler->setPosition({inputX, y});
             m_buttonMenu->addChild(toggler);
             m_toggles.emplace_back(p.id, toggler);
         }
         else {
-            bool text = p.type == "text";
-            auto input = TextInput::create(120.f, text ? "text" : "number", text ? "chatFont.fnt" : "bigFont.fnt");
+            auto input = TextInput::create(inputW, text ? "text" : "number", text ? "chatFont.fnt" : "bigFont.fnt");
             if (!text) {
-                input->setCommonFilter(p.type == "int" ? CommonFilter::Int : CommonFilter::Float);
+                input->setCommonFilter(p.type == "number" ? CommonFilter::Float : CommonFilter::Int);
                 input->setNumericMode(true);
             }
             else {
                 input->setCommonFilter(CommonFilter::Text);
             }
             input->setString(valueToText(initial));
-            input->setPosition({w - 82.f, y});
+            input->setPosition({inputX, y});
             m_mainLayer->addChild(input);
             m_inputs.emplace_back(p.id, input);
         }
-        y -= rowH;
+
+        std::string btnLabel = !p.buttonLabel.empty() ? p.buttonLabel : (p.type == "group" ? "Next free" : "");
+        if (!btnLabel.empty()) {
+            auto spr = ButtonSprite::create(btnLabel.c_str(), "goldFont.fnt", "GJ_button_04.png", .8f);
+            spr->setScale(std::min(.45f, (btnW - 4.f) / std::max(1.f, spr->getContentWidth())));
+            std::string id = p.id, call = p.buttonCall;
+            int count = p.count;
+            auto btn = CCMenuItemExt::createSpriteExtra(spr, [this, id, call, count](CCMenuItemSpriteExtra*) {
+                if (call.empty()) this->onNextFree(id, count);
+                else this->onScriptButton(call);
+            });
+            btn->setPosition({x0 + colW - btnW / 2.f - 2.f, y});
+            m_buttonMenu->addChild(btn);
+        }
     }
 
     auto runSpr = ButtonSprite::create("Run", "goldFont.fnt", "GJ_button_01.png", .8f);
@@ -317,17 +397,15 @@ bool ToolParamsPopup::initParams(Recipe const& recipe) {
     return true;
 }
 
-void ToolParamsPopup::onRun() {
+matjson::Value ToolParamsPopup::currentParams() const {
     auto recipe = ToolStore::get().find(m_toolId);
-    if (!recipe) {
-        this->onClose(nullptr);
-        return;
-    }
     auto params = matjson::Value::object();
     for (auto const& [id, input] : m_inputs) {
-        auto const* info = static_cast<ParamInfo const*>(nullptr);
-        for (auto const& p : recipe->params) {
-            if (p.id == id) info = &p;
+        ParamInfo const* info = nullptr;
+        if (recipe) {
+            for (auto const& p : recipe->params) {
+                if (p.id == id) info = &p;
+            }
         }
         std::string text = input->getString();
         double num;
@@ -337,6 +415,68 @@ void ToolParamsPopup::onRun() {
     for (auto const& [id, toggler] : m_toggles) {
         params.set(id, toggler->isToggled());
     }
+    return params;
+}
+
+void ToolParamsPopup::setParam(std::string const& id, matjson::Value const& value) {
+    for (auto const& [pid, input] : m_inputs) {
+        if (pid == id) input->setString(valueToText(value));
+    }
+    for (auto const& [pid, toggler] : m_toggles) {
+        if (pid != id) continue;
+        bool on = value.isBool() ? value.asBool().unwrapOr(false) : (value.isNumber() && value.asDouble().unwrapOr(0) != 0);
+        toggler->toggle(on);
+    }
+}
+
+void ToolParamsPopup::onNextFree(std::string const& id, int count) {
+    auto lel = LevelEditorLayer::get();
+    auto recipe = ToolStore::get().find(m_toolId);
+    if (!lel || !recipe) return;
+    // groups typed into the tool's other group fields count as taken
+    std::set<int> taken;
+    auto params = this->currentParams();
+    for (auto const& p : recipe->params) {
+        if (p.type != "group" || p.id == id || !params[p.id].isNumber()) continue;
+        int g = static_cast<int>(params[p.id].asDouble().unwrapOr(0));
+        for (int k = 0; k < p.count; ++k) {
+            if (g + k > 0) taken.insert(g + k);
+        }
+    }
+    int g = script::nextFreeGroup(lel, count, taken);
+    if (g <= 0) {
+        Notification::create("No free groups left", NotificationIcon::Warning)->show();
+        return;
+    }
+    this->setParam(id, matjson::Value(g));
+}
+
+void ToolParamsPopup::onScriptButton(std::string const& call) {
+    auto lel = LevelEditorLayer::get();
+    auto recipe = ToolStore::get().find(m_toolId);
+    if (!lel || !recipe || recipe->script.empty()) return;
+    script::Options o;
+    o.entry = call;
+    o.params = scriptParams(*recipe, this->currentParams());
+    auto res = script::runInEditor(lel, recipe->script, recipe->id, std::move(o));
+    script::showMessages(res, recipe->label);
+    if (!res.ok) {
+        FLAlertLayer::create(recipe->name.c_str(), displayText(res.error), "OK")->show();
+        return;
+    }
+    // the function returns new values for fields: {group = 12, center = 13}
+    if (res.returned.isObject()) {
+        for (auto const& [k, v] : res.returned) this->setParam(k, v);
+    }
+}
+
+void ToolParamsPopup::onRun() {
+    auto recipe = ToolStore::get().find(m_toolId);
+    if (!recipe) {
+        this->onClose(nullptr);
+        return;
+    }
+    auto params = this->currentParams();
     ToolStore::get().setLastParams(m_toolId, params);
     std::string id = m_toolId;
     geode::queueInMainThread([id, params] {

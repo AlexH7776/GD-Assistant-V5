@@ -1,5 +1,7 @@
 #include "ToolStore.hpp"
 
+#include "script/ScriptCore.hpp"
+
 #include <Geode/Geode.hpp>
 #include <Geode/utils/file.hpp>
 
@@ -60,6 +62,10 @@ std::string ToolStore::upsert(matjson::Value const& json) {
     Recipe r;
     std::string err;
     if (!compileRecipe(json, r, err)) return err;
+    if (!r.script.empty()) {
+        auto syntax = script::checkSyntax(r.script, r.id);
+        if (!syntax.empty()) return "the script has an error: " + syntax;
+    }
     for (auto& t : m_tools) {
         if (t.id == r.id) {
             t = std::move(r);

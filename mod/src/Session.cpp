@@ -146,6 +146,21 @@ void Session::sayHello() {
 
 void Session::noteUpdate(matjson::Value const& update) {
     if (!update.isObject()) return;
+    // a rollback (a bad update was undone, or the user restored an older version)
+    if (auto const& rb = update["rolled_back"]; rb.isObject()) {
+        auto at = rb["at"].asInt().unwrapOr(0);
+        if (at != 0 && at != m_rollbackNoted) {
+            m_rollbackNoted = at;
+            auto reason = rb["reason"].asString().unwrapOr("");
+            if (auto nl = reason.find('\n'); nl != std::string::npos) reason = reason.substr(0, nl);
+            auto msg = rb["automatic"].asBool().unwrapOr(false)
+                ? fmt::format("The update to {} didn't work ({}), so the helper put back {}. Restart Geometry Dash.",
+                              rb["from"].asString().unwrapOr("?"), reason, rb["to"].asString().unwrapOr("?"))
+                : fmt::format("Restored Build Assistant {}. Restart Geometry Dash to use it.", rb["to"].asString().unwrapOr("?"));
+            this->addLine(ChatLine::Kind::Info, msg);
+            Notification::create(msg, NotificationIcon::Warning, 8.f)->show();
+        }
+    }
     auto installed = update["mod_installed"].asString().unwrapOr("");
     if (installed.empty() || installed == m_updateNoted) return;
     if (installed == Mod::get()->getVersion().toVString()) return;
@@ -523,6 +538,46 @@ void Session::finish(matjson::Value const& job) {
         )->show();
     }
     this->notify();
+    // Claude may have published a mod update meanwhile: ask about installs/rollbacks
+    this->checkStatus();
+}
+
+void Session::fetchVersions(geode::Function<void(matjson::Value)> cb) {
+    auto req = this->request();
+    req.timeout(asp::Duration::fromSecs(10));
+    m_versionsTask.spawn(req.get(this->url("/versions")), [cb = std::move(cb)](web::WebResponse res) mutable {
+        if (!res.ok()) {
+            cb(matjson::makeObject({{"error", res.code() == 404 ? "Update the helper to see versions."
+                                                                : "Can't reach the helper (is it running?)"}}));
+            return;
+        }
+        cb(res.json().unwrapOr(matjson::Value::object()));
+    });
+}
+
+void Session::restoreVersion(std::string const& file) {
+    auto req = this->request();
+    req.bodyJSON(matjson::makeObject({{"file", file}, {"reason", "restored by you"}}));
+    req.timeout(asp::Duration::fromSecs(20));
+    m_versionsTask.spawn(req.post(this->url("/rollback")), [this](web::WebResponse res) {
+        auto json = res.json().unwrapOr(matjson::Value::object());
+        if (!res.ok()) {
+            Notification::create("Couldn't restore: " + json["error"].asString().unwrapOr("the helper didn't answer"),
+                                 NotificationIcon::Error)->show();
+            return;
+        }
+        this->checkStatus(); // shows "Restored ... Restart Geometry Dash"
+    });
+}
+
+void Session::resumeUpdates() {
+    auto req = this->request();
+    req.bodyString("{}");
+    req.timeout(asp::Duration::fromSecs(10));
+    m_versionsTask.spawn(req.post(this->url("/resume")), [](web::WebResponse res) {
+        Notification::create(res.ok() ? "Skipped builds may be installed again" : "Couldn't reach the helper",
+                             res.ok() ? NotificationIcon::Success : NotificationIcon::Error)->show();
+    });
 }
 
 void Session::showResult(matjson::Value const& result) {

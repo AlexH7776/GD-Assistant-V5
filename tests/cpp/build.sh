@@ -14,3 +14,12 @@ CXX="${CXX:-g++}"
   "$DEPS"/matjson/src/{value,impl,parser,dump,iterator}.cpp "$DEPS/matjson/src/external/zmij.cc" \
   -o "$OUT/test_recipe"
 "$OUT/test_recipe" "$ROOT/tests/recipe_vectors.json"
+
+# Lua script engine (Lua is compiled as C++, like in the mod)
+"$CXX" -std=c++23 -O1 -g ${SAN:-} -Wall -Wextra -Wno-unused-parameter \
+  -I"$DEPS/matjson/include" -I"$DEPS/result/include" -I"$DEPS/ordered-map/include" -I"$DEPS/fast_float/include" \
+  "$ROOT/tests/cpp/test_script.cpp" "$ROOT/mod/src/script/ScriptCore.cpp" "$ROOT/mod/src/recipe/RecipeEngine.cpp" \
+  "$ROOT/mod/src/script/LuaBuild.cpp" \
+  "$DEPS"/matjson/src/{value,impl,parser,dump,iterator}.cpp "$DEPS/matjson/src/external/zmij.cc" \
+  -o "$OUT/test_script"
+"$OUT/test_script"

@@ -91,10 +91,15 @@ jobs:
           python -m pip install pillow
           python tests/test_helper_e2e.py
 
-      - name: Auto-updater test
+      - name: Auto-updater + backups test
         run: python tests/test_updater.py
 
-      - name: Recipe engine (C++) matches the Python reference
+      - name: Source-change tools test
+        run: |
+          git config --global init.defaultBranch main
+          python tests/test_devtools.py
+
+      - name: Recipe engine (C++) matches the Python reference; Lua script engine
         run: |
           python tests/make_vectors.py
           git diff --exit-code tests/recipe_vectors.json

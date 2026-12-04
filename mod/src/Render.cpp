@@ -747,4 +747,101 @@ matjson::Value preview(LevelEditorLayer* lel, std::vector<int> const& ids, int c
     return out;
 }
 
+matjson::Value editorUI(LevelEditorLayer* lel, int widthPx, bool grid, bool popups,
+                        std::vector<std::pair<std::string, CCRect>> const& marks) {
+    auto dir = CCDirector::get();
+    auto scene = dir->getRunningScene();
+    if (!scene) return error("no scene is running");
+    auto win = dir->getWinSize();
+    if (win.width <= 0 || win.height <= 0) return error("the window has no size");
+    widthPx = std::clamp(widthPx, 256, 1600);
+    int const imgW = widthPx;
+    int const imgH = std::max(1, static_cast<int>(std::lround(widthPx * win.height / win.width)));
+
+    float csf = dir->getContentScaleFactor();
+    if (csf <= 0) csf = 1.f;
+    float const k = 1.f / csf;
+    float const s = imgW * k / win.width; // screen points -> render-texture points
+
+    auto rt = CCRenderTexture::create(static_cast<int>(std::ceil(imgW * k)), static_cast<int>(std::ceil(imgH * k)),
+                                      kCCTexture2DPixelFormat_RGBA8888);
+    if (!rt) return error("couldn't create a render target");
+
+    // Hide everything on top of the editor (popups such as the chat) unless asked.
+    auto topOf = [&](CCNode* n) -> CCNode* {
+        while (n && n->getParent() && n->getParent() != scene) n = n->getParent();
+        return n;
+    };
+    CCNode* keepA = topOf(lel);
+    CCNode* keepB = topOf(lel->m_editorUI);
+    std::vector<CCNode*> hidden;
+    if (!popups) {
+        if (auto children = scene->getChildren()) {
+            for (auto child : CCArrayExt<CCNode*>(children)) {
+                if (child != keepA && child != keepB && child->isVisible()) {
+                    child->setVisible(false);
+                    hidden.push_back(child);
+                }
+            }
+        }
+    }
+
+    rt->beginWithClear(0.f, 0.f, 0.f, 1.f);
+    kmGLPushMatrix();
+    kmGLScalef(s, s, 1.f);
+    scene->visit();
+    kmGLPopMatrix();
+
+    if (grid) {
+        auto draw = CCDrawNode::create();
+        for (int x = 0; x <= static_cast<int>(win.width); x += 10) {
+            bool major = x % 50 == 0;
+            draw->drawSegment({x * s, 0.f}, {x * s, win.height * s}, (major ? .55f : .3f) * k,
+                              {1.f, 1.f, 1.f, major ? .35f : .12f});
+        }
+        for (int y = 0; y <= static_cast<int>(win.height); y += 10) {
+            bool major = y % 50 == 0;
+            draw->drawSegment({0.f, y * s}, {win.width * s, y * s}, (major ? .55f : .3f) * k,
+                              {1.f, 1.f, 1.f, major ? .35f : .12f});
+        }
+        draw->visit();
+        for (int x = 50; x < static_cast<int>(win.width); x += 50) {
+            auto lbl = smallLabel(std::to_string(x), 12.f * k, {255, 255, 120});
+            lbl->setAnchorPoint({.5f, 0.f});
+            lbl->setPosition({x * s, 2.f * k});
+            lbl->visit();
+        }
+        for (int y = 50; y < static_cast<int>(win.height); y += 50) {
+            auto lbl = smallLabel(std::to_string(y), 12.f * k, {255, 255, 120});
+            lbl->setAnchorPoint({0.f, .5f});
+            lbl->setPosition({3.f * k, y * s});
+            lbl->visit();
+        }
+    }
+    if (!marks.empty()) {
+        auto draw = CCDrawNode::create();
+        for (auto const& [name, r] : marks) {
+            float x0 = r.getMinX() * s, y0 = r.getMinY() * s, x1 = r.getMaxX() * s, y1 = r.getMaxY() * s;
+            CCPoint verts[4] = {{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}};
+            draw->drawPolygon(verts, 4, {1.f, 0.f, 1.f, .12f}, 1.f * k, {1.f, .2f, 1.f, 1.f});
+        }
+        draw->visit();
+        for (auto const& [name, r] : marks) {
+            auto lbl = smallLabel(name, 12.f * k, {255, 140, 255});
+            lbl->setAnchorPoint({0.f, 0.f});
+            lbl->setPosition({r.getMinX() * s, r.getMaxY() * s + 1.f * k});
+            lbl->visit();
+        }
+    }
+    rt->end();
+    for (auto h : hidden) h->setVisible(true);
+
+    auto out = matjson::Value::object();
+    std::string err;
+    if (!encode(rt, out, err)) return error(err);
+    out["screen_size"] = matjson::Value(std::vector<matjson::Value>{std::round(win.width * 10) / 10, std::round(win.height * 10) / 10});
+    out["px_per_point"] = std::round(imgW / win.width * 1000) / 1000;
+    return out;
+}
+
 } // namespace cgd::render

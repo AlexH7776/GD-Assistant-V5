@@ -69,6 +69,7 @@ class Job:
         self.colors_changed: set[int] = set()
         self.final_select: list[int] | None = None
         self.work: list[float] | None = None  # min_x, max_x, min_y, max_y
+        self.ui_before: list | None = None  # editor UI rules before Claude's first edit_ui this message
 
     # ---- events / state ----
     def event(self, kind: str, text: str) -> None:
@@ -367,6 +368,29 @@ TOOLS = [
          "colors_at_x": {"type": "number", "description": "x position whose color-trigger state to show (default: the middle)"},
          "method": {"type": "string", "enum": ["auto", "editor", "copies", "compare"],
                     "description": "auto (default), editor (the editor's own drawing only), copies (start colors), compare (both)"}}}},
+    {"name": "view_ui",
+     "description": "Screenshot of the editor's interface as the user sees it (buttons, menus, the level behind), in screen "
+                    "points (origin bottom-left). Popups like the chat are hidden unless popups=true. grid draws a line every "
+                    "10 points (labels every 50). 'mark' outlines nodes given by selector, to check positions and sizes.",
+     "inputSchema": {"type": "object", "properties": {
+         "width": {"type": "integer", "description": "image width in pixels, 256-1600 (default 1100)"},
+         "grid": {"type": "boolean"}, "popups": {"type": "boolean"},
+         "mark": {"type": "array", "items": {"type": "string"}}}}},
+    {"name": "get_ui",
+     "description": "The editor UI's node tree (from the EditorUI, or below 'root', a selector): each node's selector path, "
+                    "type, screen box [x, y, w, h] in points, position in its parent, scale, visibility, z, label text, "
+                    "layout. Also returns your saved UI rules and the problems from applying them.",
+     "inputSchema": {"type": "object", "properties": {
+         "root": {"type": "string"}, "depth": {"type": "integer", "description": "levels below root (default 2)"},
+         "limit": {"type": "integer", "description": "max nodes (default 300)"}}}},
+    {"name": "edit_ui",
+     "description": "Change the editor UI with saved rules (see 'Editor UI' in your instructions). 'set' adds or replaces rules "
+                    "by id, 'remove' deletes rules by id, 'clear' removes all first. Applied live, saved, and re-applied "
+                    "whenever the editor opens. Returns problems (targets not found etc.).",
+     "inputSchema": {"type": "object", "properties": {
+         "set": {"type": "array", "items": {"type": "object"}},
+         "remove": {"type": "array", "items": {"type": "string"}},
+         "clear": {"type": "boolean"}}}},
     {"name": "preview_objects",
      "description": "See what object IDs look like: renders up to 40 objects in a labeled sheet. Use it to pick decoration "
                     "objects that fit a style (search candidates with find_object_ids first).",
@@ -707,7 +731,12 @@ def call_tool(helper, job: Job, name: str, args: dict):
         if name == "revert_my_changes":
             res = job.command("revert", {})
             job.reset_tracking()
-            return text({"reverted": True, **(res or {})})
+            out = {"reverted": True, **(res or {})}
+            if job.ui_before is not None:
+                job.command("ui_rules_set", {"rules": job.ui_before})
+                job.ui_before = None
+                out["ui_rules_restored"] = True
+            return text(out)
 
         if name == "view_level":
             width = int(args.get("width") or 960)
@@ -762,6 +791,51 @@ def call_tool(helper, job: Job, name: str, args: dict):
             names = {i: helper.catalog.get(i, "") for i in ids}
             res["sprites"] = {str(k): v for k, v in names.items() if v}
             return [img, {"type": "text", "text": _j(res)}], False
+
+        if name == "view_ui":
+            width = max(256, min(int(args.get("width") or 1100), 1600))
+            marks = [str(m) for m in (args.get("mark") or []) if str(m).strip()][:20]
+            res = job.command("ui_view", {"width": width, "grid": args.get("grid", True) is not False,
+                                          "popups": bool(args.get("popups")), "marks": marks}, timeout=60)
+            data, mime = images.compact(res.pop("image", ""), res.pop("mime", "image/jpeg"))
+            res["how_to_read"] = ("Screen points: x grows right, y grows up, origin bottom-left. Yellow edge labels every "
+                                  "50 points, faint lines every 10. Marked nodes are outlined in pink.")
+            return [{"type": "image", "data": data, "mimeType": mime}, {"type": "text", "text": _j(res)}], False
+
+        if name == "get_ui":
+            q = {"root": str(args.get("root") or ""), "depth": max(1, min(int(args.get("depth") or 2), 12)),
+                 "limit": max(1, min(int(args.get("limit") or 300), 1500))}
+            out = job.command("ui_tree", q)
+            rules = job.command("ui_rules_get", {})
+            out["ui_rules"] = rules.get("rules", [])
+            if rules.get("problems"):
+                out["ui_rule_problems"] = rules["problems"]
+            return text(out)
+
+        if name == "edit_ui":
+            current = job.command("ui_rules_get", {}).get("rules", [])
+            if not isinstance(current, list):
+                current = []
+            if job.ui_before is None:
+                job.ui_before = list(current)
+            rules = [] if args.get("clear") else list(current)
+            drop = {str(r) for r in (args.get("remove") or [])}
+            unknown = sorted(d for d in drop if not any(isinstance(r, dict) and r.get("id") == d for r in rules))
+            rules = [r for r in rules if not (isinstance(r, dict) and r.get("id") in drop)]
+            for r in args.get("set") or []:
+                if not isinstance(r, dict) or not isinstance(r.get("id"), str):
+                    raise LevelError("each rule in 'set' needs a string id")
+                for i, old in enumerate(rules):
+                    if isinstance(old, dict) and old.get("id") == r["id"]:
+                        rules[i] = r
+                        break
+                else:
+                    rules.append(r)
+            res = job.command("ui_rules_set", {"rules": rules})
+            out = {"rules": len(rules), "problems": res.get("problems", [])}
+            if unknown:
+                out["not_found_to_remove"] = unknown
+            return text(out)
 
         if name == "find_object_ids":
             return text(find_ids(helper.catalog, str(args.get("query", "")), int(args.get("limit", 40) or 40)))
@@ -982,6 +1056,12 @@ def describe_tool_use(name: str, inp: dict) -> str:
             return "looking at its work" if inp.get("target") == "my_work" else "taking a picture of the level"
         if short == "preview_objects":
             return f"previewing {len(inp.get('ids') or [])} object type(s)"
+        if short == "view_ui":
+            return "looking at the editor's buttons"
+        if short == "get_ui":
+            return "reading the editor's layout"
+        if short == "edit_ui":
+            return "changing the editor's buttons"
         if short == "view_reference_images":
             return "looking at your reference image"
         if short == "set_colors":

@@ -12,6 +12,7 @@
 #include "Session.hpp"
 #include "ToolStore.hpp"
 #include "ToolsUI.hpp"
+#include "UIRules.hpp"
 
 #include <Geode/Geode.hpp>
 #include <Geode/modify/EditorUI.hpp>
@@ -23,21 +24,35 @@ class $modify(AssistantEditorUI, EditorUI) {
     struct Fields {
         std::vector<Ref<CCMenuItemSpriteExtra>> toolButtons;
         std::vector<Ref<CCMenuItemSpriteExtra>> sideButtons;
+        bool rulesReady = false; // UI rules are applied (after init)
     };
 
     bool init(LevelEditorLayer* editorLayer) {
+        uirules::reset();
         if (!EditorUI::init(editorLayer)) return false;
         this->addChatButton();
         this->updateSideButtons();
         Session::get().onEditorOpened(editorLayer);
+        // The user's UI customizations (Claude's UI rules). Again next frame, after
+        // anything else that builds UI late.
+        m_fields->rulesReady = true;
+        (void)uirules::apply(this);
+        Ref<EditorUI> self = this;
+        geode::queueInMainThread([self] {
+            if (EditorUI::get() == self.data()) (void)uirules::apply(self);
+        });
         return true;
     }
 
     void createMoveMenu() {
+        // Rules may have moved nodes of the old Edit tab bar: put them back first.
+        bool ready = m_fields->rulesReady;
+        if (ready) uirules::unapply(this);
         EditorUI::createMoveMenu();
         // A new Edit tab bar was just built; our old buttons went with the old one.
         m_fields->toolButtons.clear();
         this->addToolButtons(false);
+        if (ready) (void)uirules::apply(this);
     }
 
     void addChatButton() {
@@ -96,15 +111,19 @@ class $modify(AssistantEditorUI, EditorUI) {
     }
 
     void refreshToolButtons() {
+        bool ready = m_fields->rulesReady;
+        if (ready) uirules::unapply(this);
         this->updateSideButtons();
         auto bar = m_editButtonBar;
-        if (!bar || !bar->m_buttonArray) return;
-        for (auto& b : m_fields->toolButtons) {
-            bar->m_buttonArray->removeObject(b);
-            b->removeFromParentAndCleanup(false);
+        if (bar && bar->m_buttonArray) {
+            for (auto& b : m_fields->toolButtons) {
+                bar->m_buttonArray->removeObject(b);
+                b->removeFromParentAndCleanup(false);
+            }
+            m_fields->toolButtons.clear();
+            this->addToolButtons(true);
         }
-        m_fields->toolButtons.clear();
-        this->addToolButtons(true);
+        if (ready) (void)uirules::apply(this);
     }
 
     // Square buttons next to Copy / Paste / Edit Object etc. on the right side

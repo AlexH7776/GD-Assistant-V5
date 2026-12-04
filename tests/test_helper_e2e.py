@@ -175,6 +175,23 @@ def main():
         assert res["summary"]["colors"] == 2
         print("colors/preview OK")
 
+        # 4b) editor UI: screenshot, node tree, saved rules (merge by id, remove, revert)
+        mod = new_mod()
+        mod.ui_rules = [{"id": "keep", "target": "settings-menu", "dx": 5}]
+        res, log = chat(mod, "uirules")
+        assert log["view_ui"] == ["image", "text"], log["view_ui"]
+        assert log["view_ui_info"]["marks_not_found"] == ["nope"], log["view_ui_info"]
+        assert log["get_ui"]["nodes"][1]["path"] == "editor-buttons-menu/copy-button", log["get_ui"]
+        assert log["get_ui"]["ui_rules"][0]["id"] == "keep", log["get_ui"]
+        assert log["edit_ui"]["rules"] == 3 and log["edit_ui"]["problems"][0]["rule"] == "gone", log["edit_ui"]
+        assert log["edit_ui2"]["rules"] == 2 and log["edit_ui2"]["not_found_to_remove"] == ["never"], log["edit_ui2"]
+        assert [r["id"] for r in log["rules_after"]] == ["keep", "small"], log["rules_after"]
+        assert log["rules_after"][1]["scale"] == 0.7, log["rules_after"]
+        assert log["edit_ui_bad"][1] and "id" in log["edit_ui_bad"][0], log["edit_ui_bad"]
+        assert log["ui_revert"]["ui_rules_restored"] is True, log["ui_revert"]
+        assert mod.ui_rules == [{"id": "keep", "target": "settings-menu", "dx": 5}], mod.ui_rules
+        print("editor UI OK")
+
         # 5) reference images (attachment is downscaled when Pillow is present)
         mod = new_mod()
         res, log = chat(mod, "refs", attachments=[{"name": "style.png", "data": tiny_png_b64()}])

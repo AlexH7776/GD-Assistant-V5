@@ -5,6 +5,7 @@
 #include "Session.hpp"
 #include "TextUtil.hpp"
 #include "ToolStore.hpp"
+#include "UIRules.hpp"
 #include "VersionsUI.hpp"
 #include "script/GameScript.hpp"
 
@@ -197,6 +198,31 @@ bool ToolsPopup::initTools() {
     auto verBtn = CCMenuItemExt::createSpriteExtra(verSpr, [](CCMenuItemSpriteExtra*) { VersionsPopup::open(); });
     verBtn->setPosition({TOOLS_W - 58.f, 20.f});
     m_buttonMenu->addChild(verBtn);
+
+    // Safety net for Claude's editor UI changes.
+    auto resetSpr = ButtonSprite::create("Reset UI", "goldFont.fnt", "GJ_button_06.png", .8f);
+    resetSpr->setScale(.4f);
+    auto resetBtn = CCMenuItemExt::createSpriteExtra(resetSpr, [](CCMenuItemSpriteExtra*) {
+        auto count = uirules::rules().size();
+        if (count == 0) {
+            Notification::create("The editor UI has no changes", NotificationIcon::Info)->show();
+            return;
+        }
+        geode::createQuickPopup("Reset UI",
+            fmt::format("Undo all <cy>{}</c> of Claude's editor UI changes (moved, resized, hidden and added buttons)?", count),
+            "Cancel", "Reset", [](auto, bool yes) {
+                if (!yes) return;
+                auto err = uirules::setRules(matjson::Value::array());
+                if (!err.empty()) {
+                    FLAlertLayer::create("Reset UI", displayText(err), "OK")->show();
+                    return;
+                }
+                if (auto ui = EditorUI::get()) (void)uirules::apply(ui);
+                Notification::create("Editor UI reset", NotificationIcon::Success)->show();
+            });
+    });
+    resetBtn->setPosition({TOOLS_W - 36.f, TOOLS_H - 18.f});
+    m_buttonMenu->addChild(resetBtn);
 
     this->rebuild();
     return true;

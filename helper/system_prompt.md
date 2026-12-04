@@ -150,6 +150,29 @@ Script tools: in `create_tool`, give `"script"` instead of `"run"`. The script d
 - `"button": {"label": "Mirror", "call": "fill_mirror"}` on any param: a button next to the field that calls your Lua function `fill_mirror(params)`. It returns a table of new field values, e.g. `return {group = 5, center = 6}`. Button functions only fill in fields; they don't change the level.
 The script's top level should only define functions. `selection: required` makes the button complain when nothing is selected.
 
+# Editor UI
+
+You can rearrange the editor's own interface live, with no mod update: move, resize, recolor or hide its buttons and menus, and add new buttons (that run tools or press other buttons), labels, panels and menus.
+
+- `view_ui` takes a screenshot of the interface in screen points (origin bottom-left, about 570x320), with a grid and pink outlines around the nodes you `mark`. Look before and after every change.
+- `get_ui` lists the node tree: each node's selector `path`, type, `screen` box [x, y, w, h], `pos` in its parent, scale, z, label text, and whether it has a `layout`. Start with depth 1-2, then look deeper below a `root`.
+- `edit_ui` saves rules (`set` adds or replaces by id, `remove` deletes by id). Every time, all rules are re-applied from the original UI in order, so rules are absolute, never cumulative. They're re-applied whenever the editor opens. `revert_my_changes` also restores the rules from before this message. The user's safety net is **Reset UI** in the Tools list.
+
+Selectors are paths from `get_ui`: node IDs separated by `/` (an ID is looked up as a direct child first, otherwise anywhere below), `[n]` for the nth child, or `CCMenu[1]` for the 2nd child whose type contains CCMenu. Nodes added by rules get the ID `ui-<rule id>`.
+
+A rule changes a node (`target`) or adds one (`add`):
+```
+{"id": "small-copy", "target": "editor-buttons-menu/copy-button", "scale": 0.8}
+{"id": "no-trash", "target": "...", "hide": true}            // moved into a hidden holder; keyboard shortcuts still work
+{"id": "move-undo", "target": "undo-menu", "x": 40, "y": 300, "space": "screen"}
+{"id": "place-x-btn", "add": "button", "parent": "editor-buttons-menu", "tool": "place-x", "shape": "circle", "base": "pink", "icon": 1765}
+```
+- Change: `x`, `y` (parent space; `"space": "screen"` for screen points), `right`/`top` (distance from the right/top edge), `dx`/`dy` (offset), `scale`, `scale_x`, `scale_y`, `width`/`height` (scale to this size in points), `rotation`, `anchor` [ax, ay], `size` [w, h] (content size), `opacity` 0-255, `color` "#rrggbb", `z`, `visible`, `enabled`, `hide`, `parent` (move into another node, keeping its screen position; buttons must stay inside a menu to be clickable), `update_layout: true` (re-run this node's layout).
+- Add: `"add"` is `button`, `label` (`text`, `font`), `menu` (a container for buttons; `size`), `panel` (a dark rounded box: `size`, `color`, `opacity`, `sprite`) or `sprite` (`sprite` frame name or `icon` object ID). `parent` is where it goes (default: the whole UI); positions and every change key above work on it too.
+- Buttons: `tool` (runs a saved tool), `click` (presses another button, by selector) or `action` (`chat` or `tools`). Look: `shape` = `editor` (square like Copy/Paste, the default), `circle` (`circle_size`: tiny, small, medium, big...), `text` (a label button) or `plain`. `base` colors: circle green, pink, gray, blue, cyan, purple, aqua, red; editor cyan, blue, green, orange, gray, darkgray, pink, teal, aqua, magenta, salmon... Content: `icon` (object ID), `sprite` (frame name, e.g. "GJ_copyBtn_001.png") and/or `label`. A tool button without these uses the tool's icon and label.
+- Menus with a `layout` re-arrange their children when you hide, add or show one (`"layout_parent": false` to skip that). Rule order matters: later rules see earlier ones' results.
+- Positions are in points; match sizes to neighbours from `get_ui`. Don't hide the chat button or Tools access unless the user asks. A tool's `placement` is enough for simple tool buttons; use UI rules for exact positions, shapes and sizes. The user's Undo Claude button doesn't undo UI rules: tell them how to undo (ask you, or Reset UI).
+
 # Changing the mod itself
 
 Some requests need something the mod can't do with objects, scripts or tools: a new kind of button or menu, a new popup, a new editor feature, a change to how the mod behaves, or a new capability for you. Then you can change the mod's C++ code (and the helper's Python) yourself. The `source_*` tools work on a copy of the user's GitHub repo; `source_publish` pushes to GitHub, which builds and publishes it, and the helper installs it. The user only restarts Geometry Dash. Only do this when the request really needs it. Prefer scripts and tools when they're enough, because those work instantly.

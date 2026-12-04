@@ -30,6 +30,7 @@ class FakeMod:
         self.view = view
         self.next_uid = 10000
         self.colors = {1000: (40, 125, 255, 1.0, False)}
+        self.ui_rules = []
         self.record = {"created": set(), "removed": [], "colors": {}}
         self.log = []
         self.render_methods = []
@@ -184,6 +185,24 @@ class FakeMod:
                     "method": "editor" if m == "auto" else m, "colors_at_x": a.get("colors_at_x")}
         if t == "preview":
             return {"image": TINY_JPEG, "mime": "image/jpeg", "ids": a["ids"], "missing": []}
+        if t == "ui_view":
+            return {"image": TINY_JPEG, "mime": "image/jpeg", "screen_size": [569.0, 320.0], "px_per_point": 1.933,
+                    **({"marks_not_found": [m for m in a.get("marks", []) if m == "nope"]} if "nope" in a.get("marks", []) else {})}
+        if t == "ui_tree":
+            return {"screen_size": [569.0, 320.0], "nodes": [
+                {"path": "editor-buttons-menu", "type": "CCMenu", "screen": [480, 100, 80, 200], "pos": [480, 100], "children": 1},
+                {"path": "editor-buttons-menu/copy-button", "type": "CCMenuItemSpriteExtra", "screen": [500, 260, 40, 40],
+                 "pos": [20, 160]}]}
+        if t == "ui_rules_get":
+            return {"rules": list(self.ui_rules), "problems": []}
+        if t == "ui_rules_set":
+            rules = a.get("rules")
+            if not isinstance(rules, list) or any(not isinstance(r, dict) or not r.get("id") for r in rules):
+                return {"error": "each rule needs an id (1-60 characters)"}
+            self.ui_rules = list(rules)
+            problems = [{"rule": r["id"], "problem": f"target '{r['target']}' not found"}
+                        for r in rules if r.get("target") == "missing"]
+            return {"problems": problems, "rules": len(rules)}
         if t == "colors_get":
             return {"channels": [{"id": k, "color": "#%02x%02x%02x" % v[:3], "opacity": v[3], "blending": v[4]}
                                  for k, v in self.colors.items()]}

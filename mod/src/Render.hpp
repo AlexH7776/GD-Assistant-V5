@@ -24,4 +24,11 @@ matjson::Value level(LevelEditorLayer* lel, double minX, double maxX, double min
 // A labeled sheet showing what each object ID looks like.
 matjson::Value preview(LevelEditorLayer* lel, std::vector<int> const& ids, int columns);
 
+// A screenshot of the editor's interface as the user sees it (level + EditorUI),
+// in screen points. Popups (like the chat) are hidden unless `popups`. Optional
+// grid (every 10 points, labels every 50) and outlined, labeled boxes (`marks`,
+// screen rects).
+matjson::Value editorUI(LevelEditorLayer* lel, int widthPx, bool grid, bool popups,
+                        std::vector<std::pair<std::string, cocos2d::CCRect>> const& marks);
+
 } // namespace cgd::render

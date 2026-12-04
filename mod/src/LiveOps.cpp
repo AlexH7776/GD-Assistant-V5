@@ -2,6 +2,7 @@
 
 #include "LevelBridge.hpp"
 #include "Render.hpp"
+#include "UIRules.hpp"
 #include "recipe/RecipeEngine.hpp"
 #include "script/GameScript.hpp"
 
@@ -464,6 +465,43 @@ matjson::Value execute(std::string const& type, matjson::Value const& args, Chan
             ids.push_back(toInt(i));
         }
         return render::preview(lel, ids, toInt(args["columns"], 8));
+    }
+
+    if (type == "ui_tree") {
+        return uirules::tree(ui, args["root"].asString().unwrapOr(""), toInt(args["depth"], 3), toInt(args["limit"], 300));
+    }
+
+    if (type == "ui_view") {
+        std::vector<std::pair<std::string, CCRect>> marks;
+        std::vector<matjson::Value> missing;
+        if (args["marks"].isArray()) {
+            for (auto const& m : args["marks"]) {
+                auto sel = m.asString().unwrapOr("");
+                if (sel.empty()) continue;
+                if (auto node = uirules::resolve(ui, sel)) marks.push_back({sel, uirules::screenRect(node)});
+                else missing.push_back(sel);
+            }
+        }
+        auto out = render::editorUI(lel, toInt(args["width"], 960), args["grid"].asBool().unwrapOr(true),
+                                    args["popups"].asBool().unwrapOr(false), marks);
+        if (!missing.empty() && !out.contains("error")) out["marks_not_found"] = matjson::Value(std::move(missing));
+        return out;
+    }
+
+    if (type == "ui_rules_get") {
+        auto out = matjson::Value::object();
+        out["rules"] = uirules::rules();
+        out["problems"] = uirules::lastReport();
+        return out;
+    }
+
+    if (type == "ui_rules_set") {
+        auto err = uirules::setRules(args["rules"]);
+        if (!err.empty()) return error(err);
+        auto out = matjson::Value::object();
+        out["problems"] = uirules::apply(ui);
+        out["rules"] = static_cast<int>(uirules::rules().size());
+        return out;
     }
 
     if (type == "colors_get") {

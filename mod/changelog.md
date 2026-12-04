@@ -1,3 +1,8 @@
+# v2.6.0
+- Claude can customize the editor's interface live, with no mod update: move, resize, recolor or hide buttons and menus, and add new buttons (round or square, running tools or pressing other buttons), labels and panels. Changes are saved and come back every time the editor opens.
+- Claude can take screenshots of the editor UI and read its layout, so it can place things precisely.
+- Reset UI button in the Tools list undoes all UI changes.
+
 # v2.5.0
 - Tools choose where their buttons go (placement: Edit tab and/or a square button by Copy/Paste on the right). Changes apply instantly, no mod update needed.
 - Side toggle in the Tools list pins or unpins any tool by Copy/Paste.

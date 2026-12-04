@@ -125,6 +125,24 @@ def main():
         log["bad_color"] = (r, e)
         r, e = call("get_colors", {})
         log["colors"] = r
+    if "uirules" in prompt:
+        content, err = call_raw("view_ui", {"mark": ["editor-buttons-menu/copy-button", "nope"]})
+        log["view_ui"] = [c["type"] for c in content]
+        log["view_ui_info"] = json.loads(content[1]["text"])
+        r, e = call("get_ui", {"depth": 2})
+        log["get_ui"] = r
+        r, e = call("edit_ui", {"set": [{"id": "small", "target": "editor-buttons-menu/copy-button", "scale": 0.8},
+                                        {"id": "gone", "target": "missing", "hide": True}]})
+        log["edit_ui"] = r
+        r, e = call("edit_ui", {"set": [{"id": "small", "target": "editor-buttons-menu/copy-button", "scale": 0.7}],
+                                "remove": ["gone", "never"]})
+        log["edit_ui2"] = r
+        r, e = call("get_ui", {})
+        log["rules_after"] = r["ui_rules"]
+        r, e = call("edit_ui", {"set": [{"target": "x"}]})
+        log["edit_ui_bad"] = (r, e)
+        r, e = call("revert_my_changes", {})
+        log["ui_revert"] = r
     if "refs" in prompt:
         content, err = call_raw("view_reference_images", {})
         log["refs"] = [c["type"] for c in content]

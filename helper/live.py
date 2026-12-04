@@ -389,6 +389,16 @@ TOOLS = [
     {"name": "view_reference_images",
      "description": "Look at the reference images the user attached in this conversation (all, or one by index).",
      "inputSchema": {"type": "object", "properties": {"index": {"type": "integer"}}}},
+    {"name": "recall",
+     "description": "Search your past chats with this user (every message and reply, across restarts, levels and new chats; "
+                    "newest first) and read your saved notes. Words in 'query' must all match; omit it to list the latest.",
+     "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}, "limit": {"type": "integer"},
+                                                      "offset": {"type": "integer"}}}},
+    {"name": "remember",
+     "description": "Save a short lasting note to your long-term memory (user preferences, level projects, styles, plans). "
+                    "Notes are shown to you whenever a new conversation starts. Give 'forget' instead to delete notes "
+                    "containing that text.",
+     "inputSchema": {"type": "object", "properties": {"note": {"type": "string"}, "forget": {"type": "string"}}}},
     {"name": "select_objects",
      "description": "Objects to select in the editor when you finish (only applied if the user has nothing selected then, so you "
                     "never disturb their work).",
@@ -603,7 +613,22 @@ def call_tool(helper, job: Job, name: str, args: dict):
             info["saved_tools"] = [{"id": t["id"], "name": t.get("name"), "label": t.get("label")} for t in job.all_tools().values()]
             info["reference_images"] = [{"index": i, "name": r["name"]} for i, r in enumerate(helper.references)]
             info["your_changes_so_far"] = job.summary()
+            if info.get("level_name"):
+                job.level_name = str(info["level_name"])
             return text(info)
+
+        if name in ("recall", "remember"):
+            mem = getattr(helper, "memory", None)
+            if mem is None:
+                return text("Memory isn't available in this helper.", True)
+            if name == "recall":
+                out = mem.search(str(args.get("query") or ""), args.get("limit") or 20, args.get("offset") or 0)
+                out["notes"] = mem.notes()
+                return text(out)
+            if args.get("forget"):
+                n = mem.forget(str(args["forget"]))
+                return text({"forgot": n, "notes": mem.notes()})
+            return text({"saved": True, "notes": mem.remember(str(args.get("note") or ""))})
 
         if name == "get_objects":
             q = {"limit": max(1, min(int(args.get("limit") or 200), 400)), "offset": max(0, int(args.get("offset") or 0))}
@@ -968,6 +993,10 @@ def describe_tool_use(name: str, inp: dict) -> str:
             return "testing a tool" if not inp.get("apply") else "running a tool"
         if short == "find_object_ids":
             return f"looking up objects for '{inp.get('query', '')}'"
+        if short == "recall":
+            return "remembering earlier chats"
+        if short == "remember":
+            return "updating its memory"
         if short == "revert_my_changes":
             return "undoing its changes"
         if short == "run_script":

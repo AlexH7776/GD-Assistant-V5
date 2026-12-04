@@ -29,6 +29,9 @@ def main():
     headers["Content-Type"] = "application/json"
     headers["Accept"] = "application/json, text/event-stream"
     prompt = sys.stdin.read()
+    full_prompt = prompt
+    if prompt.startswith("[Memory"):  # the helper's memory note quotes old messages: don't act on them
+        prompt = prompt.split("]\n\n", 1)[-1]
     assert arg("--tools") == "", "built-in tools should be disabled"
     assert arg("--allowedTools") == "mcp__gd__*"
     assert "--strict-mcp-config" in sys.argv
@@ -73,6 +76,7 @@ def main():
     log["effort"] = arg("--effort")
     log["max_turns"] = arg("--max-turns")
     log["prompt_head"] = prompt[:60]
+    log["memory_note"] = full_prompt[:len(full_prompt) - len(prompt)]
     info, _ = call("level_info", {})
     log["info"] = info
 
@@ -163,6 +167,12 @@ def main():
         log["script_tool_run"] = r
         r, e = call("source_files", {})
         log["source_unavailable"] = (r, e)
+    if "memory" in prompt:
+        log["remember"] = call("remember", {"note": "likes neon purple deco"})
+        call("remember", {"note": "working on Skyline Rush"})
+        log["forget"] = call("remember", {"forget": "skyline"})
+        log["recall"] = call("recall", {"query": "build revert"})
+        log["recall_all"] = call("recall", {})
     if "slow" in prompt:
         import time
         time.sleep(30)

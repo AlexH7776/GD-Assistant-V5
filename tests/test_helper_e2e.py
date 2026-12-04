@@ -233,13 +233,31 @@ def main():
         assert out["job"]["state"] == "cancelled", out
         print("busy/cancel OK")
 
-        # 8) reset clears session + references
+        # 7b) memory: notes, recall of the chat log, session saved to disk
+        mod = new_mod()
+        res, log = chat(mod, "memory")
+        assert log["memory_note"] == "", "a resumed conversation gets no memory note"
+        assert "likes neon purple deco" in log["remember"][0]["notes"], log["remember"]
+        assert log["forget"][0]["forgot"] == 1 and "Skyline" not in log["forget"][0]["notes"], log["forget"]
+        rec = log["recall"][0]
+        assert rec["matches"] >= 1 and rec["chats"][0]["user"] == "build revert", rec
+        assert log["recall_all"][0]["total_chats"] >= 8, log["recall_all"]
+        with open(os.path.join(tmp, "session.json"), encoding="utf-8") as f:
+            assert json.load(f)["session_id"] == log["resumed"]
+        print("memory OK")
+
+        # 8) reset clears session + references, but memory carries over
         assert req("POST", "/reset", {})[1]["ok"]
         code, st = req("GET", "/status")
         assert not st["has_session"]
+        assert not os.path.exists(os.path.join(tmp, "session.json"))
         mod = new_mod()
         res, log = chat(mod, "refs")
         assert log["refs"] == ["text"], log
+        assert not log["resumed"], log
+        note = log["memory_note"]
+        assert note.startswith("[Memory from your earlier chats") and "likes neon purple deco" in note, note
+        assert "user: memory" in note, note
         print("ALL E2E TESTS PASSED")
     finally:
         proc.terminate()

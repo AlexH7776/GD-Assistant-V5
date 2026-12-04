@@ -42,6 +42,7 @@ import images  # noqa: E402
 import backups  # noqa: E402
 import devtools  # noqa: E402
 import live  # noqa: E402
+import memory  # noqa: E402
 import updater  # noqa: E402
 
 VERSION = "2.4.0"
@@ -207,7 +208,8 @@ class Helper:
         self.lock = threading.Lock()
         self.current: live.Job | None = None
         self.jobs: "OrderedDict[str, live.Job]" = OrderedDict()
-        self.session_id: str | None = None
+        self.memory = memory.Memory(appdir)
+        self.session_id: str | None = self.memory.load_session()  # survives restarts
         self.catalog: dict[int, str] = {}
         self.references: list[dict] = []  # reference images for this conversation
         self.workspace = os.path.join(appdir, "workspace")
@@ -276,6 +278,7 @@ class Helper:
         attachments = payload.get("attachments") or []
         if not message and not attachments:
             raise ValueError("empty message")
+        user_text = message
         with self.lock:
             if self.current and self.current.state == "running":
                 raise RuntimeError("Claude is still working on the previous message")
@@ -303,6 +306,10 @@ class Helper:
                 effort = ""
             if effort:
                 message = f"[{EFFORT[effort]['note']}]\n\n{message}"
+            if not self.session_id:
+                pre = self.memory.preamble()
+                if pre:
+                    message = f"{pre}\n\n{message}"
             note = self.updater.take_rollback_note() if self.updater else None
             if note:
                 how = "automatically" if note.get("automatic") else "by the user"
@@ -312,6 +319,7 @@ class Helper:
                            f"the user what happened) before changing anything else.]\n\n{message}")
             job = live.Job(message, payload.get("tools") or [], model, max(100, min(max_new, 200000)))
             job.effort = effort
+            job.user_text = user_text
             self.current = job
             self.jobs[job.id] = job
             while len(self.jobs) > 8:
@@ -330,6 +338,7 @@ class Helper:
     def reset(self) -> None:
         self.cancel()
         self.session_id = None
+        self.memory.save_session(None)  # the chat log and notes are kept
         self.references = []
 
     def _kill(self, job: live.Job) -> None:
@@ -484,6 +493,7 @@ class Helper:
 
         if session:
             self.session_id = session
+            self.memory.save_session(session)
 
         if job.cancelled:
             job.finish("cancelled", {"error": "Stopped.", "summary": job.summary()})
@@ -495,6 +505,7 @@ class Helper:
             hint = auth_hint(err)
             if self.session_id and "No conversation found" in err:
                 self.session_id = None
+                self.memory.save_session(None)
                 hint = "The previous conversation couldn't be resumed; send your message again to start a new one."
             job.finish("error", {"error": (hint or "Claude Code exited without a reply.") + (f"\n\n{err}" if err and not hint else "")})
             log(f"  Claude Code exited ({proc.returncode}) without a result: {err[:300]}")
@@ -525,6 +536,8 @@ class Helper:
             "cost_usd": final.get("total_cost_usd"),
         }
         job.finish("done", result)
+        self.memory.log_exchange(getattr(job, "user_text", job.message), result["reply"],
+                                 getattr(job, "level_name", ""))
         s = result["summary"]
         log(f"< done: +{s['added']} ~{s['modified']} -{s['deleted']}, {s['colors']} color(s), "
             f"{len(job.tool_upserts)} tool(s) saved, {job.tool_calls} tool call(s)")

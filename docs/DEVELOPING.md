@@ -49,7 +49,7 @@ note about it.
   - Use `geode::Popup` with `Popup::init(w, h)`.
   - Use `CCMenuItemExt::createSpriteExtra` and `ButtonSprite::create(text, "goldFont.fnt", "GJ_button_01.png", .8f)`.
   - Set `ScrollLayer::setAnchorPoint({0, 0})`, because Geode's ScrollLayer is center-anchored.
-- **A new setting**: add it to `mod/mod.json` and read it with `Mod::get()->getSettingValue<T>("id")`.
+- **A new setting**: avoid adding settings to `mod/mod.json` for now. On the first launch Geode logs "Unable to load setting '...' for mod local.gd-build-assistant (not found in savedata)", which the helper's crash check (`LOAD_FAIL` in the protected `helper/updater.py`) mistakes for a failed load, so the update gets rolled back (this happened to v2.7.0). Use `Mod::get()->getSavedValue`/`setSavedValue` or a UI rule instead, until the updater's check ignores that message.
 - **A new hook**: `$modify(MyName, SomeGDClass) { ... }`, calling the original (`SomeGDClass::fn(...)`).
 
 ## Getting GD / Geode APIs right

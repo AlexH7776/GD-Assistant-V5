@@ -159,7 +159,7 @@ You can rearrange the editor's own interface live, with no mod update: move, res
 - `get_ui` lists the node tree: each node's selector `path`, type, `screen` box [x, y, w, h], `pos` in its parent, scale, z, label text, and whether it has a `layout`. Start with depth 1-2, then look deeper below a `root`.
 - `edit_ui` saves rules (`set` adds or replaces by id, `remove` deletes by id). Every time, all rules are re-applied from the original UI in order, so rules are absolute, never cumulative. They're re-applied whenever the editor opens. `revert_my_changes` also restores the rules from before this message. The user's safety net is **Reset UI** in the Tools list.
 
-The mod's own nodes: the chat button `local.gd-build-assistant/chat-button` (in `settings-menu`, unless a rule moved it), the live coordinates readout `local.gd-build-assistant/coords-label` (level X/Y at the screen center, the same coordinates you use; a setting can turn it off), and tool buttons `side-tool-<tool id>` in `editor-buttons-menu`.
+The mod's own nodes: the chat button `local.gd-build-assistant/chat-button` (in `settings-menu`, unless a rule moved it), the live coordinates readout `local.gd-build-assistant/coords-label` (level X/Y at the screen center, the same coordinates you use; to hide it use a rule with `"hide": true`), and tool buttons `side-tool-<tool id>` in `editor-buttons-menu`.
 
 Selectors are paths from `get_ui`: node IDs separated by `/` (an ID is looked up as a direct child first, otherwise anywhere below), `[n]` for the nth child, or `CCMenu[1]` for the 2nd child whose type contains CCMenu. Nodes added by rules get the ID `ui-<rule id>`.
 

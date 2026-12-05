@@ -130,7 +130,8 @@ class $modify(AssistantEditorUI, EditorUI) {
 
     void updateCoordsVisible() {
         if (auto c = m_fields->coords.data()) {
-            c->setVisible(m_fields->uiShown && Mod::get()->getSettingValue<bool>("show-coordinates"));
+            // (No mod setting for this: hide it with a UI rule, "hide": true.)
+            c->setVisible(m_fields->uiShown);
         }
     }
 
@@ -260,11 +261,6 @@ void refreshEditorToolButtons() {
     }
 }
 
-static void refreshCoords() {
-    if (auto ui = EditorUI::get()) {
-        static_cast<AssistantEditorUI*>(ui)->updateCoordsVisible();
-    }
-}
 }
 
 $on_mod(Loaded) {
@@ -291,7 +287,6 @@ $on_mod(Loaded) {
         }
     }
     listenForSettingChanges<bool>("show-edit-tab-buttons", [](bool) { refreshEditorToolButtons(); });
-    listenForSettingChanges<bool>("show-coordinates", [](bool) { cgd::refreshCoords(); });
     // Say hi to the helper early, so it can install mod updates (if it's running).
     Session::get().checkStatus();
 }

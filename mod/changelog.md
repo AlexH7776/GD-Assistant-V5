@@ -1,5 +1,8 @@
+# v2.7.1
+- Same as v2.7.0 without the new "Show coordinates" setting: the helper mistook Geode's first-launch note about the new setting for a failed load and rolled v2.7.0 back. Ask Claude to hide the coordinates instead.
+
 # v2.7.0
-- Small live coordinates readout (X/Y at the center of the screen, the same coordinates Claude uses) under the position slider. Claude can move or restyle it; a setting turns it off. Hidden during playtest.
+- Small live coordinates readout (X/Y at the center of the screen, the same coordinates Claude uses) under the position slider. Claude can move or restyle it. Hidden during playtest.
 - The chat's Go To button also goes to objects Claude selected for you (for example after "find the trigger that...").
 
 # v2.6.2

@@ -175,6 +175,15 @@ def main():
         assert res["summary"]["colors"] == 2
         print("colors/preview OK")
 
+        # 4a) selecting without changing anything still gives Go To a place to go
+        mod = new_mod()
+        res, log = chat(mod, "selectonly")
+        s0 = log["info"]["selected_objects"][0]
+        assert log["select_only"]["will_select"] == 1, log["select_only"]
+        wa = res["work_area"]
+        assert wa and wa["min_x"] == wa["max_x"] == s0["x"] and wa["min_y"] == wa["max_y"] == s0["y"], (wa, s0)
+        print("select Go To OK")
+
         # 4b) editor UI: screenshot, node tree, saved rules (merge by id, remove, revert)
         mod = new_mod()
         mod.ui_rules = [{"id": "keep", "target": "settings-menu", "dx": 5}]

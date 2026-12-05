@@ -125,6 +125,9 @@ def main():
         log["bad_color"] = (r, e)
         r, e = call("get_colors", {})
         log["colors"] = r
+    if "selectonly" in prompt:
+        r, e = call("select_objects", {"uids": [info["selected_objects"][0]["uid"]]})
+        log["select_only"] = r
     if "uirules" in prompt:
         content, err = call_raw("view_ui", {"mark": ["editor-buttons-menu/copy-button", "nope"]})
         log["view_ui"] = [c["type"] for c in content]

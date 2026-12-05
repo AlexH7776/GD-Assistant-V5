@@ -5,7 +5,7 @@
 	},
 	"id": "local.gd-build-assistant",
 	"name": "Build Assistant",
-	"version": "v2.6.2",
+	"version": "v2.7.0",
 	"developer": "you",
 	"description": "Chat with Claude in the level editor: it sees and edits your level live and builds new editor tools for you.",
 	"dependencies": {
@@ -69,6 +69,12 @@
 			"type": "bool",
 			"name": "Tool buttons in Edit tab",
 			"description": "Add a button for each saved tool to the editor's Edit tab (on its last pages).",
+			"default": true
+		},
+		"show-coordinates": {
+			"type": "bool",
+			"name": "Show coordinates",
+			"description": "Show the level coordinates (X/Y) at the center of the screen in the editor, the same ones Claude uses.",
 			"default": true
 		}
 	}

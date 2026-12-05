@@ -9,6 +9,7 @@
 //   Edit tab and in the chat's Tools list.
 
 #include "ChatPopup.hpp"
+#include "LevelBridge.hpp"
 #include "Session.hpp"
 #include "ToolStore.hpp"
 #include "ToolsUI.hpp"
@@ -20,10 +21,60 @@
 using namespace geode::prelude;
 using namespace cgd;
 
+// Small live readout of the level coordinates at the center of the screen (the
+// same x/y Claude uses). ID "coords-label"_spr, so UI rules can move/restyle it.
+class CoordsNode : public CCNodeRGBA {
+public:
+    static CoordsNode* create() {
+        auto n = new CoordsNode();
+        if (n->initCoords()) {
+            n->autorelease();
+            return n;
+        }
+        delete n;
+        return nullptr;
+    }
+
+    void tick(float) {
+        auto lel = LevelEditorLayer::get();
+        if (!lel || !m_label) return;
+        auto v = bridge::viewInfo(lel);
+        if (v.empty()) return;
+        auto text = fmt::format("X {}  Y {}", static_cast<long long>(v["cx"]), static_cast<long long>(v["cy"]));
+        if (text == m_text) return;
+        m_text = text;
+        m_label->setString(text.c_str());
+        auto size = m_label->getScaledContentSize();
+        this->setContentSize(size);
+        m_label->setPosition(size / 2);
+    }
+
+protected:
+    bool initCoords() {
+        if (!CCNodeRGBA::init()) return false;
+        m_label = CCLabelBMFont::create("X 0  Y 0", "chatFont.fnt");
+        if (!m_label) return false;
+        m_label->setScale(.45f);
+        this->addChild(m_label);
+        this->setAnchorPoint({.5f, .5f});
+        this->setCascadeOpacityEnabled(true);
+        this->setCascadeColorEnabled(true);
+        this->setOpacity(170);
+        this->schedule(schedule_selector(CoordsNode::tick), .2f);
+        this->tick(0.f);
+        return true;
+    }
+
+    CCLabelBMFont* m_label = nullptr;
+    std::string m_text;
+};
+
 class $modify(AssistantEditorUI, EditorUI) {
     struct Fields {
         std::vector<Ref<CCMenuItemSpriteExtra>> toolButtons;
         std::vector<Ref<CCMenuItemSpriteExtra>> sideButtons;
+        Ref<CCNode> coords;
+        bool uiShown = true;
         bool rulesReady = false; // UI rules are applied (after init)
     };
 
@@ -31,6 +82,7 @@ class $modify(AssistantEditorUI, EditorUI) {
         uirules::reset();
         if (!EditorUI::init(editorLayer)) return false;
         this->addChatButton();
+        this->addCoords();
         this->updateSideButtons();
         Session::get().onEditorOpened(editorLayer);
         // The user's UI customizations (Claude's UI rules). Again next frame, after
@@ -59,7 +111,27 @@ class $modify(AssistantEditorUI, EditorUI) {
     void showUI(bool show) {
         EditorUI::showUI(show);
         for (auto& b : m_fields->sideButtons) b->setVisible(show);
+        m_fields->uiShown = show;
+        this->updateCoordsVisible();
         uirules::setShown(show);
+    }
+
+    // Under the position slider at the top; small and dim to stay out of the way.
+    void addCoords() {
+        auto coords = CoordsNode::create();
+        if (!coords) return;
+        coords->setID("coords-label"_spr);
+        auto win = CCDirector::get()->getWinSize();
+        coords->setPosition({win.width * .536f, win.height - 33.f});
+        this->addChild(coords, 10);
+        m_fields->coords = coords;
+        this->updateCoordsVisible();
+    }
+
+    void updateCoordsVisible() {
+        if (auto c = m_fields->coords.data()) {
+            c->setVisible(m_fields->uiShown && Mod::get()->getSettingValue<bool>("show-coordinates"));
+        }
     }
 
     void addChatButton() {
@@ -187,6 +259,12 @@ void refreshEditorToolButtons() {
         static_cast<AssistantEditorUI*>(ui)->refreshToolButtons();
     }
 }
+
+static void refreshCoords() {
+    if (auto ui = EditorUI::get()) {
+        static_cast<AssistantEditorUI*>(ui)->updateCoordsVisible();
+    }
+}
 }
 
 $on_mod(Loaded) {
@@ -213,6 +291,7 @@ $on_mod(Loaded) {
         }
     }
     listenForSettingChanges<bool>("show-edit-tab-buttons", [](bool) { refreshEditorToolButtons(); });
+    listenForSettingChanges<bool>("show-coordinates", [](bool) { cgd::refreshCoords(); });
     // Say hi to the helper early, so it can install mod updates (if it's running).
     Session::get().checkStatus();
 }

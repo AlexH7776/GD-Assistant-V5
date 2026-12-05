@@ -1,3 +1,7 @@
+# v2.7.0
+- Small live coordinates readout (X/Y at the center of the screen, the same coordinates Claude uses) under the position slider. Claude can move or restyle it; a setting turns it off. Hidden during playtest.
+- The chat's Go To button also goes to objects Claude selected for you (for example after "find the trigger that...").
+
 # v2.6.2
 - Tools can set the size of their settings popup (popup_scale). Quick Translate's popup is now about the size of Quick Rotate's.
 

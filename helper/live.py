@@ -69,6 +69,7 @@ class Job:
         self.colors_changed: set[int] = set()
         self.final_select: list[int] | None = None
         self.work: list[float] | None = None  # min_x, max_x, min_y, max_y
+        self.select_area: list[float] | None = None  # bounds of what Claude selected (for Go To)
         self.ui_before: list | None = None  # editor UI rules before Claude's first edit_ui this message
 
     # ---- events / state ----
@@ -726,6 +727,21 @@ def call_tool(helper, job: Job, name: str, args: dict):
 
         if name == "select_objects":
             job.final_select = [int(u) for u in args.get("uids") or []]
+            # the chat's Go To button also takes the user to what Claude selected
+            job.select_area = None
+            try:
+                objs, _ = fetch(job, job.final_select[:5000])
+                xs, ys = [], []
+                for p in objs.values():
+                    try:
+                        xs.append(float(p.get("2", "0")))
+                        ys.append(float(p.get("3", "0")))
+                    except ValueError:
+                        pass
+                if xs:
+                    job.select_area = [min(xs), max(xs), min(ys), max(ys)]
+            except LiveError:
+                pass
             return text({"will_select": len(job.final_select)})
 
         if name == "revert_my_changes":

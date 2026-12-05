@@ -524,9 +524,12 @@ class Helper:
             elif not reply:
                 reply = f"Claude Code reported an error ({sub})."
 
+        # Go To: what Claude changed and what it selected
+        areas = [a for a in (job.work, getattr(job, "select_area", None) if job.final_select else None) if a]
         work = None
-        if job.work:
-            work = {"min_x": job.work[0], "max_x": job.work[1], "min_y": job.work[2], "max_y": job.work[3]}
+        if areas:
+            work = {"min_x": min(a[0] for a in areas), "max_x": max(a[1] for a in areas),
+                    "min_y": min(a[2] for a in areas), "max_y": max(a[3] for a in areas)}
         result = {
             "reply": reply or "(no reply)",
             "summary": job.summary(),

@@ -43,8 +43,9 @@ struct Placed {
 
 struct Settings {
     double coverage = 0.95;    // stop once this share of the inside is covered
-    double spillWeight = 6;    // score penalty per covered cell outside
+    double spillWeight = 6;    // score penalty per covered cell outside (more the farther out it is)
     double maxSpill = 0.04;    // a shape may have at most this share of its cells outside
+    double maxOutside = 1.5;   // ...and may stick out at most this many cells past the outline
     int candidates = 24;       // tried per added shape
     int iterations = 250;      // hill-climb steps per candidate
     int maxShapes = 60;
@@ -57,8 +58,16 @@ struct Stats {
     double spill = 0;     // covered outside / inside
 };
 
+// Covering thin parts counts more (up to 3x) than thick ones, since a missing
+// hairline shows more than a slightly fat stroke. `fine`: the same outline on a
+// finer grid (same origin/area); if given, every shape is polished against it
+// at the end, which smooths the edges.
 std::vector<Placed> fitShapes(Target const& target, std::vector<ShapeMask> const& library, Settings const& settings,
-                              Stats* stats = nullptr);
+                              Stats* stats = nullptr, Target const* fine = nullptr);
+
+// The width of the thin strokes (a low percentile of stroke widths), in target
+// units; 0 if there's nothing inside.
+double thinStroke(Target const& target);
 
 // Corners of the placed object's local bounding box, in target units (4 x/y pairs).
 void placedCorners(Placed const& p, ShapeMask const& m, double out[8]);

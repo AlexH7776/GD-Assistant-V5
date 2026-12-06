@@ -1,3 +1,7 @@
+# v2.9.2
+- Smart shapes fit thin strokes and curves much better: a finer grid for fonts with hairlines, thin parts count more, spill farther from the outline costs more (no more spikes), and a final edge polish on a 2x finer grid.
+- Six more shapes: ring, lens, curved teardrop, thick crescent, four-sided shape and shield.
+
 # v2.9.1
 - Text tool quality goes up to 20 for Smart shapes: finer fit and harder search (slower the first time per letter).
 

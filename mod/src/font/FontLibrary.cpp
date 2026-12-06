@@ -400,27 +400,43 @@ std::vector<fit::Placed> const& glyphFit(Loaded* f, int glyph, int quality, std:
         // 1-10 as before; 11-20 keep getting finer and search harder
         double const q = quality;
         double const lo = std::min(q, 10.0), hi = std::max(0.0, q - 10.0);
-        int const cellsPerCap = static_cast<int>(22 + 4.2 * lo + 3.0 * hi);
-        double const cell = 1.0 / cellsPerCap;
-        int const pad = 3;
-        fit::Target t;
-        t.cell = cell;
-        t.ox = minX - pad * cell;
-        t.oy = minY - pad * cell;
-        t.W = static_cast<int>(std::ceil((maxX - minX) / cell)) + 2 * pad;
-        t.H = static_cast<int>(std::ceil((maxY - minY) / cell)) + 2 * pad;
-        if (static_cast<long>(t.W) * t.H <= 200000) {
-            t.inside = text::rasterize(contours, t.ox, t.oy, t.cell, t.W, t.H);
+        int const base = static_cast<int>(22 + 4.2 * lo + 3.0 * hi);
+        auto makeTarget = [&](double cell) {
+            int const pad = 3;
+            fit::Target t;
+            t.cell = cell;
+            t.ox = minX - pad * cell;
+            t.oy = minY - pad * cell;
+            t.W = static_cast<int>(std::ceil((maxX - minX) / cell)) + 2 * pad;
+            t.H = static_cast<int>(std::ceil((maxY - minY) / cell)) + 2 * pad;
+            if (static_cast<long>(t.W) * t.H <= 250000) t.inside = text::rasterize(contours, t.ox, t.oy, t.cell, t.W, t.H);
+            else t.W = t.H = 0;
+            return t;
+        };
+        // 1. a finer grid when the font has thin strokes: at least ~3 cells across them
+        int cellsPerCap = base;
+        {
+            auto probe = makeTarget(1.0 / 120);
+            double thin = probe.W > 0 ? fit::thinStroke(probe) : 0; // letter units
+            if (thin > 0) cellsPerCap = std::clamp(static_cast<int>(std::ceil(3.0 / thin)), base, std::min(150, base * 2));
+        }
+        auto t = makeTarget(1.0 / cellsPerCap);
+        if (t.W > 0) {
             fit::Settings s;
             s.coverage = q <= 10 ? 0.85 + 0.014 * q : std::min(0.997, 0.99 + 0.0007 * hi);
             s.spillWeight = 4 + q;
             s.maxSpill = std::max(0.01, 0.07 - 0.005 * q);
-            s.candidates = static_cast<int>(10 + 3 * lo + 2 * hi);
+            s.maxOutside = 1.5;
+            // more shapes in the library -> more candidates, so each kind still gets tried
+            double libScale = std::sqrt(std::max(1.0, lib.size() / 6.0));
+            s.candidates = static_cast<int>((10 + 3 * lo + 2 * hi) * libScale);
             s.iterations = static_cast<int>(120 + 25 * lo + 15 * hi);
             s.maxShapes = 20 + 6 * quality;
             s.minGain = std::max(0.0008, 0.012 - 0.001 * q);
             s.seed = 1234567u + static_cast<uint32_t>(glyph) * 2654435761u;
-            placed = fit::fitShapes(t, lib, s);
+            // 5. final edge polish on a grid twice as fine
+            auto fine = makeTarget(0.5 / cellsPerCap);
+            placed = fit::fitShapes(t, lib, s, nullptr, fine.W > 0 ? &fine : nullptr);
         }
     }
     return s_glyphFits.emplace(key, std::move(placed)).first->second;
@@ -532,7 +548,7 @@ matjson::Value textShapes(matjson::Value const& req) {
                 if (v.isNumber()) ids.push_back(static_cast<int>(v.asDouble().unwrapOr(0)));
             }
         }
-        if (ids.empty()) ids = {211, 693, 3637, 3904, 3896, 3903};
+        if (ids.empty()) ids = {211, 693, 3637, 3904, 3896, 3903, 3636, 3876, 3877, 3901, 3936, 3940};
         for (int id : ids) {
             if (auto m = maskFor(id)) {
                 lib.push_back(*m);

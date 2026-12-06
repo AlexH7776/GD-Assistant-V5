@@ -243,9 +243,12 @@ void scanFolder(fs::path const& dir, bool custom, std::vector<FontEntry>& out) {
 std::vector<fs::path> systemFolders() {
     std::vector<fs::path> dirs;
 #ifdef _WIN32
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
     if (auto w = _wgetenv(L"WINDIR")) dirs.push_back(fs::path(w) / L"Fonts");
     else dirs.push_back(fs::path(L"C:\\Windows\\Fonts"));
     if (auto l = _wgetenv(L"LOCALAPPDATA")) dirs.push_back(fs::path(l) / L"Microsoft" / L"Windows" / L"Fonts");
+#pragma clang diagnostic pop
 #endif
     return dirs;
 }

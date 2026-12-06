@@ -145,20 +145,21 @@ double segDist(Pt p, Pt a, Pt b) {
 Contour simplifyClosed(Contour const& c, double tol) {
     size_t n = c.size();
     if (n < 4 || tol <= 0) return c;
-    size_t far = 0;
+    // (not called "far": Windows headers define far/near as empty macros)
+    size_t farthest = 0;
     double best = -1;
     for (size_t i = 1; i < n; ++i) {
         double d = std::hypot(c[i].x - c[0].x, c[i].y - c[0].y);
         if (d > best) {
             best = d;
-            far = i;
+            farthest = i;
         }
     }
     Contour ext = c;
     ext.push_back(c[0]);
     std::vector<char> keep(n + 1, 0);
-    keep[0] = keep[far] = keep[n] = 1;
-    std::vector<std::pair<size_t, size_t>> stack = {{0, far}, {far, n}};
+    keep[0] = keep[farthest] = keep[n] = 1;
+    std::vector<std::pair<size_t, size_t>> stack = {{0, farthest}, {farthest, n}};
     while (!stack.empty()) {
         auto [i, j] = stack.back();
         stack.pop_back();

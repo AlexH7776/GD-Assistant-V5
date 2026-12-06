@@ -64,6 +64,7 @@ note about it.
   - Timeouts: `asp::Duration::fromSecs`.
   - Files: `Mod::get()->getSaveDir()` and `utils::file::*`.
   - Base64: `utils::base64::encode(span, Base64Variant::Normal)`.
+- Windows headers are always included (precompiled header): don't name anything `far`, `near`, `small`, `min`/`max`-like macros, `interface`, `IN`/`OUT`, `ERROR` or `DELETE`. The Linux tests won't catch it, only the Windows build will.
 - Never block the game thread for long. Never keep raw pointers to GD objects across frames unless they're retained.
 
 ## Rules

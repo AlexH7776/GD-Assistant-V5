@@ -873,7 +873,8 @@ Result run(std::string const& source, std::string const& chunkName, Host& host, 
         lua_getglobal(L, "gd");
         lua_pushvalue(L, -2);
         lua_setfield(L, -2, "params");
-        if (!options.rerunData.isNull()) {
+        // (an empty object counts as none: matjson's default value is {})
+        if (!options.rerunData.isNull() && !(options.rerunData.isObject() && options.rerunData.size() == 0)) {
             pushJson(L, options.rerunData);
             lua_setfield(L, -2, "rerun_data");
         }

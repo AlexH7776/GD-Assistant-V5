@@ -1,4 +1,8 @@
-# v2.10.0
+# v2.9.4
+- Text tool: fixed "attempt to perform arithmetic on a nil value (local 'cx')" when the letters were already fitted.
+- Accuracy goes from 90 to 99.9%. Quality is either/or: Max objects > 0 uses that many objects (no accuracy goal); 0 stops at the Accuracy %.
+
+# v2.9.3
 - Text tool: two quality settings instead of one: Accuracy % (how much of each letter to cover) and Max objects (a budget for the whole text, shared by how much ink each letter has).
 - Smart shapes run in the background: keep building while the text is fitted; it appears where you started it when done.
 - Fewer objects for the same look: shapes are matched to the overall outline of each area (a whole curve can become one crescent), neighbouring pieces get merged into one where possible, and the search makes bigger moves. Lower accuracy is looser about spilling, like hand-made text.

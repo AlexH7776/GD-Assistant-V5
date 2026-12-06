@@ -18,13 +18,13 @@ static constexpr char const* TEXT_TOOL = R"json({
   "selection": "none",
   "placement": ["side_menu"],
   "popup_scale": 0.8,
-  "description": "Text made of objects in any installed font (or your own: Fonts > Folder). Smart shapes fits few stretched/skewed objects, in the background. \\n = new line.",
+  "description": "Text made of objects in any installed font (or your own: Fonts > Folder). Quality: Max objects > 0 = stop at that many objects; 0 = stop at the Accuracy %. \\n = new line.",
   "params": [
     {"id": "text", "label": "Text", "type": "text", "default": "Hello"},
     {"id": "font", "label": "Font", "type": "text", "default": "Arial", "picker": "font"},
     {"id": "size", "label": "Height (units)", "type": "number", "default": 60, "min": 5, "max": 600, "slider": true},
-    {"id": "accuracy", "label": "Accuracy %", "type": "number", "default": 95, "min": 80, "max": 99.7, "slider": true},
-    {"id": "max_objects", "label": "Max objects (0 = no cap)", "type": "int", "default": 0, "min": 0, "max": 5000},
+    {"id": "accuracy", "label": "Accuracy %", "type": "number", "default": 97, "min": 90, "max": 99.9, "slider": true},
+    {"id": "max_objects", "label": "Max objects (0=accuracy)", "type": "int", "default": 0, "min": 0, "max": 5000},
     {"id": "smooth", "label": "Smart shapes", "type": "bool", "default": true},
     {"id": "spacing", "label": "Letter spacing", "type": "number", "default": 0, "min": -30, "max": 60, "slider": true},
     {"id": "color", "label": "Color channel (0=keep)", "type": "int", "default": 0, "min": 0, "max": 1101},
@@ -56,12 +56,14 @@ function run(params)
     return
   end
   local smart = params.smooth ~= false
-  local anchor = gd.rerun_data  -- set when this is the run after background fitting
+  -- where the text goes, remembered when the letters were fitted in the background
+  local anchor = gd.rerun_data
+  if not (type(anchor) == "table" and anchor.cx and anchor.cy) then anchor = nil end
   local res = gd.text_shapes{
     text = text,
     font = tostring(params.font or "Arial"),
     size = tonumber(params.size) or 60,
-    accuracy = (tonumber(params.accuracy) or 95) / 100,
+    accuracy = (tonumber(params.accuracy) or 97) / 100,
     max_objects = math.floor(tonumber(params.max_objects) or 0),
     method = smart and "fit" or "grid",
     smooth = false,

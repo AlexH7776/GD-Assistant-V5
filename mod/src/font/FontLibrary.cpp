@@ -421,10 +421,33 @@ double inkArea(std::vector<text::Contour> const& contours) {
     return std::fabs(sum) / 2;
 }
 
-// The search itself (pure: safe on the worker thread). `accuracy` = share of
-// the letter to cover (0.8-0.997), `budget` = most objects for this letter.
+// What a fit aims for. Two separate modes: an accuracy goal (no object cap),
+// or an object budget (no accuracy goal: it uses the budget as well as it can).
+struct FitGoal {
+    double coverage = 0.97; // stop when this share of the letter is covered
+    double demand = 0.5;    // 0-1: grid fineness, search effort, strictness about spill
+    double minGain = 0.006; // stop when the best new shape adds less than this share
+};
+
+FitGoal accuracyGoal(double accuracy) {
+    FitGoal g;
+    g.coverage = std::clamp(accuracy, 0.5, 0.999);
+    g.demand = std::clamp((accuracy - 0.9) / 0.099, 0.0, 1.0); // 0 at 90%, 1 at 99.9%
+    g.minGain = 0.012 - 0.011 * g.demand;
+    return g;
+}
+
+FitGoal budgetGoal() {
+    FitGoal g;
+    g.coverage = 0.999;  // keep going until the budget is used up...
+    g.demand = 0.8;      // ...with careful shapes
+    g.minGain = 0.0005;  // ...unless a shape would add next to nothing
+    return g;
+}
+
+// The search itself (pure: safe on the worker thread). `budget` = most objects for this letter.
 std::vector<fit::Placed> computeFit(std::vector<text::Contour> const& contours, std::vector<fit::ShapeMask> const& lib,
-                                    double accuracy, int budget, uint32_t seed) {
+                                    FitGoal const& goal, int budget, uint32_t seed) {
     std::vector<fit::Placed> placed;
     double minX = 1e18, minY = 1e18, maxX = -1e18, maxY = -1e18;
     for (auto const& c : contours) {
@@ -436,8 +459,7 @@ std::vector<fit::Placed> computeFit(std::vector<text::Contour> const& contours, 
         }
     }
     if (!contours.empty() && minX < maxX && minY < maxY && budget > 0) {
-        // how demanding: 0 at 80% accuracy, 1 at 99.7%
-        double const demand = std::clamp((accuracy - 0.8) / 0.197, 0.0, 1.0);
+        double const demand = goal.demand;
         int const base = static_cast<int>(24 + 70 * demand);
         auto makeTarget = [&](double cell) {
             int const pad = 3;
@@ -461,7 +483,7 @@ std::vector<fit::Placed> computeFit(std::vector<text::Contour> const& contours, 
         auto tg = makeTarget(1.0 / cellsPerCap);
         if (tg.W > 0) {
             fit::Settings s;
-            s.coverage = std::clamp(accuracy, 0.5, 0.997);
+            s.coverage = goal.coverage;
             s.spillWeight = 4 + 10 * demand;
             // looser about spilling when less accuracy is asked for (like hand-made text)
             s.maxSpill = 0.10 - 0.08 * demand;
@@ -471,7 +493,7 @@ std::vector<fit::Placed> computeFit(std::vector<text::Contour> const& contours, 
             s.candidates = static_cast<int>((12 + 30 * demand) * libScale);
             s.iterations = static_cast<int>(150 + 300 * demand);
             s.maxShapes = budget;
-            s.minGain = 0.012 - 0.011 * demand;
+            s.minGain = goal.minGain;
             s.seed = seed;
             // final edge polish on a grid twice as fine
             auto fine = makeTarget(0.5 / cellsPerCap);
@@ -486,7 +508,7 @@ struct FitTask {
     std::string key;
     std::vector<text::Contour> contours;
     std::shared_ptr<std::vector<fit::ShapeMask> const> lib;
-    double accuracy = 0.95;
+    FitGoal goal;
     int budget = 0;
     uint32_t seed = 1;
 };
@@ -524,7 +546,7 @@ void startWorker() {
             }
             std::vector<fit::Placed> placed;
             try {
-                placed = computeFit(task.contours, *task.lib, task.accuracy, task.budget, task.seed);
+                placed = computeFit(task.contours, *task.lib, task.goal, task.budget, task.seed);
             }
             catch (...) {
                 placed.clear();
@@ -638,10 +660,10 @@ matjson::Value textShapes(matjson::Value const& req) {
     // accuracy (share of each letter to cover) and an object budget for the whole text;
     // older callers give quality 1-20 instead
     bool const hasAccuracy = req.contains("accuracy") && req["accuracy"].isNumber();
-    double const accuracy = hasAccuracy ? std::clamp(numField(req, "accuracy", 0.95), 0.5, 0.997)
+    double const accuracy = hasAccuracy ? std::clamp(numField(req, "accuracy", 0.97), 0.5, 0.999)
         : quality <= 10 ? 0.85 + 0.014 * quality : std::min(0.997, 0.99 + 0.0007 * (quality - 10));
     if (hasAccuracy && !req.contains("quality")) {
-        quality = 1 + static_cast<int>(std::lround(9 * std::clamp((accuracy - 0.8) / 0.197, 0.0, 1.0)));
+        quality = 1 + static_cast<int>(std::lround(9 * std::clamp((accuracy - 0.9) / 0.099, 0.0, 1.0)));
     }
     int const maxObjects = std::max(0, static_cast<int>(numField(req, "max_objects", 0)));
     bool const background = req.contains("background") && req["background"].isBool() && req["background"].asBool().unwrapOr(false);
@@ -770,12 +792,15 @@ matjson::Value textShapes(matjson::Value const& req) {
         }
         double totalArea = 0;
         for (auto const& [g, a] : areaOf) totalArea += a * countOf[g];
+        // EITHER an object budget (max_objects > 0, accuracy ignored) OR an accuracy goal (no cap)
+        bool const budgetMode = maxObjects > 0;
+        FitGoal const goal = budgetMode ? budgetGoal() : accuracyGoal(accuracy);
         auto budgetFor = [&](int g) {
-            if (maxObjects <= 0 || totalArea <= 0) return 300;
+            if (!budgetMode || totalArea <= 0) return 300;
             return std::max(1, static_cast<int>(std::floor(maxObjects * areaOf[g] / totalArea)));
         };
         std::shared_ptr<std::vector<fit::ShapeMask> const> libPtr = std::make_shared<std::vector<fit::ShapeMask>>(lib);
-        std::string const accKey = std::to_string(std::lround(accuracy * 1000));
+        std::string const accKey = budgetMode ? std::string("budget") : std::to_string(std::lround(accuracy * 1000));
         std::map<int, std::vector<fit::Placed>> fits;
         size_t ready = 0;
         for (auto const& [g, contours] : contoursOf) {
@@ -793,13 +818,13 @@ matjson::Value textShapes(matjson::Value const& req) {
                 task.key = key;
                 task.contours = contours;
                 task.lib = libPtr;
-                task.accuracy = accuracy;
+                task.goal = goal;
                 task.budget = budget;
                 task.seed = seed;
                 queueFit(std::move(task));
                 continue;
             }
-            auto placed = computeFit(contours, lib, accuracy, budget, seed);
+            auto placed = computeFit(contours, lib, goal, budget, seed);
             storeFit(key, placed);
             fits[g] = std::move(placed);
             ++ready;

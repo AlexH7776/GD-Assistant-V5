@@ -780,6 +780,12 @@ bool compileRecipe(matjson::Value const& json, Recipe& out, std::string& error) 
                     if (info.autoFree && info.type != "group")
                         throw RecipeError("param '" + info.id + "': auto_free is only for group params");
                 }
+                if (p.contains("picker")) {
+                    auto const& pk = p["picker"];
+                    if (!pk.isString() || pk.asString().unwrap() != "font" || info.type != "text")
+                        throw RecipeError("param '" + info.id + "': picker must be \"font\" (only for text params)");
+                    info.picker = "font";
+                }
                 r.params.push_back(std::move(info));
             }
         }

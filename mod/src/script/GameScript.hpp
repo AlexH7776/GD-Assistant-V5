@@ -18,6 +18,8 @@ public:
     std::vector<HostObject> objects() override;
     std::map<std::string, double> view() override;
     std::optional<ColorInfo> color(int id) override;
+    matjson::Value fonts() override;
+    matjson::Value textShapes(matjson::Value const& request) override;
 
 private:
     LevelEditorLayer* m_lel;

@@ -1,3 +1,8 @@
+# v2.8.0
+- New **Text** tool: writes text made of objects in any font installed in Windows, or your own (Fonts > Folder: drop .ttf/.otf files there and press Refresh). Settings for height, quality (smoother letters vs. fewer objects), smooth edges, letter spacing, color channel and group.
+- Letters are built from as few pieces as possible: stretched squares plus slopes along slanted and curved edges.
+- Tool params can have a font picker ("picker": "font"); scripts get gd.fonts() and gd.text_shapes{}.
+
 # v2.7.1
 - Same as v2.7.0 without the new "Show coordinates" setting: the helper mistook Geode's first-launch note about the new setting for a failed load and rolled v2.7.0 back. Ask Claude to hide the coordinates instead.
 

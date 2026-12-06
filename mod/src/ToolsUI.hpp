@@ -26,6 +26,7 @@ protected:
     bool initParams(Recipe const& recipe);
     void onRun();
     void onNextFree(std::string const& id, int count);
+    void onPickFont(std::string const& id);
     void onScriptButton(std::string const& call);
     matjson::Value currentParams() const;
     void setParam(std::string const& id, matjson::Value const& value);

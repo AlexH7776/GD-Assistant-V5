@@ -3,6 +3,7 @@
 #include "../LevelBridge.hpp"
 #include "../LiveOps.hpp"
 #include "../ChatPopup.hpp"
+#include "../font/FontLibrary.hpp"
 
 #include <Geode/binding/ColorAction.hpp>
 #include <Geode/binding/GJEffectManager.hpp>
@@ -28,6 +29,14 @@ std::vector<HostObject> GameHost::objects() {
 
 std::map<std::string, double> GameHost::view() {
     return bridge::viewInfo(m_lel);
+}
+
+matjson::Value GameHost::fonts() {
+    return ::cgd::fonts::fontList();
+}
+
+matjson::Value GameHost::textShapes(matjson::Value const& request) {
+    return ::cgd::fonts::textShapes(request);
 }
 
 std::optional<ColorInfo> GameHost::color(int id) {

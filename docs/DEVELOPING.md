@@ -13,6 +13,7 @@ editor, which can edit this repo through the helper's `source_*` tools).
 | `mod/src/Session.*` | Talks to the helper: sending messages, polling the job, running the commands Claude sends, Undo Claude, update notices. |
 | `mod/src/LiveOps.*` | The commands Claude's tools send while it works (`info`, `objects`, `apply`, `render`, `colors_*`, `script`, ...). New abilities for Claude usually start here. |
 | `mod/src/Render.*` | Claude's camera (pictures of the level, and `editorUI` screenshots of the interface). |
+| `mod/src/font/` | Text made of objects: `TextShapes` (pure C++: outline -> few rectangles + right triangles, tested by `tests/cpp/test_text.cpp`), `FontLibrary` (Windows + user fonts, stb_truetype fetched by CMake, `gd.text_shapes`), `FontPicker` (the font list popup), `TextTool` (installs the built-in Text tool once). |
 | `mod/src/UIRules.*` | Editor UI customization: saved rules (`ui.json`) that move/resize/hide/add UI nodes, re-applied from the original state whenever the editor UI is rebuilt; selectors; the node tree dump. Claude's `view_ui`/`get_ui`/`edit_ui` tools use the `ui_*` commands in `LiveOps.cpp`. |
 | `mod/src/LevelBridge.*` | Level helpers: coordinates (`levelOffset`), the view, applying edits with GD undo (`apply`, used by tool buttons). |
 | `mod/src/ChatPopup.*`, `ToolsUI.*`, `VersionsUI.*` | The popups. |

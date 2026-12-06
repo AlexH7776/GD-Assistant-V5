@@ -23,3 +23,9 @@ CXX="${CXX:-g++}"
   "$DEPS"/matjson/src/{value,impl,parser,dump,iterator}.cpp "$DEPS/matjson/src/external/zmij.cc" \
   -o "$OUT/test_script"
 "$OUT/test_script"
+
+# Text made of objects (font outlines -> rectangles + triangles)
+"$CXX" -std=c++23 -O2 -g ${SAN:-} -Wall -Wextra -Wno-unused-parameter \
+  "$ROOT/tests/cpp/test_text.cpp" "$ROOT/mod/src/font/TextShapes.cpp" \
+  -o "$OUT/test_text"
+"$OUT/test_text"

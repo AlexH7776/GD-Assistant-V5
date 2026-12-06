@@ -1,0 +1,617 @@
+#include "FontLibrary.hpp"
+
+#include "TextShapes.hpp"
+
+#include <Geode/Geode.hpp>
+#include <Geode/utils/file.hpp>
+
+#define STB_TRUETYPE_IMPLEMENTATION
+#define STBTT_STATIC
+#include <stb_truetype.h>
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <iterator>
+#include <map>
+#include <memory>
+#include <set>
+#include <stdexcept>
+#include <unordered_map>
+
+using namespace geode::prelude;
+namespace fs = std::filesystem;
+
+namespace cgd::fonts {
+
+namespace {
+
+std::string toUtf8(fs::path const& p) {
+    auto u = p.u8string();
+    return std::string(u.begin(), u.end());
+}
+
+fs::path fromUtf8(std::string const& s) {
+    return fs::path(std::u8string(s.begin(), s.end()));
+}
+
+std::string lower(std::string s) {
+    for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+void appendUtf8(std::string& s, uint32_t c) {
+    if (c < 0x80) s += static_cast<char>(c);
+    else if (c < 0x800) {
+        s += static_cast<char>(0xC0 | (c >> 6));
+        s += static_cast<char>(0x80 | (c & 0x3F));
+    }
+    else if (c < 0x10000) {
+        s += static_cast<char>(0xE0 | (c >> 12));
+        s += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+        s += static_cast<char>(0x80 | (c & 0x3F));
+    }
+    else if (c < 0x110000) {
+        s += static_cast<char>(0xF0 | (c >> 18));
+        s += static_cast<char>(0x80 | ((c >> 12) & 0x3F));
+        s += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+        s += static_cast<char>(0x80 | (c & 0x3F));
+    }
+}
+
+std::vector<uint32_t> decodeUtf8(std::string const& s) {
+    std::vector<uint32_t> out;
+    size_t i = 0;
+    while (i < s.size()) {
+        unsigned char c = static_cast<unsigned char>(s[i]);
+        uint32_t cp = 0;
+        int n = 0;
+        if (c < 0x80) { cp = c; n = 0; }
+        else if ((c >> 5) == 0x6) { cp = c & 0x1F; n = 1; }
+        else if ((c >> 4) == 0xE) { cp = c & 0x0F; n = 2; }
+        else if ((c >> 3) == 0x1E) { cp = c & 0x07; n = 3; }
+        else { ++i; continue; }
+        if (n > 0 && i + n >= s.size()) break; // cut off in the middle of a character
+        bool ok = true;
+        for (int k = 1; k <= n; ++k) {
+            unsigned char d = static_cast<unsigned char>(s[i + k]);
+            if ((d >> 6) != 0x2) {
+                ok = false;
+                break;
+            }
+            cp = (cp << 6) | (d & 0x3F);
+        }
+        i += ok ? n + 1 : 1;
+        if (ok) out.push_back(cp);
+    }
+    return out;
+}
+
+uint16_t be16(unsigned char const* p) {
+    return static_cast<uint16_t>((p[0] << 8) | p[1]);
+}
+
+uint32_t be32(unsigned char const* p) {
+    return (static_cast<uint32_t>(p[0]) << 24) | (static_cast<uint32_t>(p[1]) << 16) | (static_cast<uint32_t>(p[2]) << 8) | p[3];
+}
+
+bool readAt(std::ifstream& f, uint64_t off, void* buf, size_t n) {
+    f.clear();
+    f.seekg(static_cast<std::streamoff>(off));
+    if (!f) return false;
+    f.read(static_cast<char*>(buf), static_cast<std::streamsize>(n));
+    return static_cast<size_t>(f.gcount()) == n;
+}
+
+std::string utf16be(unsigned char const* p, size_t n) {
+    std::string out;
+    for (size_t i = 0; i + 1 < n; i += 2) {
+        uint32_t c = be16(p + i);
+        if (c >= 0xD800 && c < 0xDC00 && i + 3 < n) {
+            uint32_t d = be16(p + i + 2);
+            if (d >= 0xDC00 && d < 0xE000) {
+                c = 0x10000 + ((c - 0xD800) << 10) + (d - 0xDC00);
+                i += 2;
+            }
+        }
+        if (c >= 0x20) appendUtf8(out, c);
+    }
+    return out;
+}
+
+std::string trim(std::string s) {
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) s.pop_back();
+    size_t k = 0;
+    while (k < s.size() && std::isspace(static_cast<unsigned char>(s[k]))) ++k;
+    return s.substr(k);
+}
+
+// The full name of the font whose table directory starts at `off`, read from
+// its 'name' table. `usable`: it has a character map and outlines.
+std::string readFontName(std::ifstream& f, uint64_t off, bool& usable) {
+    usable = false;
+    unsigned char hdr[12];
+    if (!readAt(f, off, hdr, 12)) return "";
+    uint16_t numTables = be16(hdr + 4);
+    if (numTables == 0 || numTables > 200) return "";
+    std::vector<unsigned char> dir(static_cast<size_t>(numTables) * 16);
+    if (!readAt(f, off + 12, dir.data(), dir.size())) return "";
+    uint32_t nameOff = 0, nameLen = 0;
+    bool cmap = false, outlines = false;
+    for (int i = 0; i < numTables; ++i) {
+        unsigned char const* e = dir.data() + i * 16;
+        std::string tag(reinterpret_cast<char const*>(e), 4);
+        if (tag == "name") {
+            nameOff = be32(e + 8);
+            nameLen = be32(e + 12);
+        }
+        else if (tag == "cmap") cmap = true;
+        else if (tag == "glyf" || tag == "CFF " || tag == "CFF2") outlines = true;
+    }
+    usable = cmap && outlines;
+    if (!nameOff || nameLen < 6 || nameLen > (4u << 20)) return "";
+    std::vector<unsigned char> nt(nameLen);
+    if (!readAt(f, nameOff, nt.data(), nt.size())) return "";
+    uint16_t count = be16(&nt[2]), strOff = be16(&nt[4]);
+    std::string full, family, sub;
+    int fullScore = -1, familyScore = -1, subScore = -1;
+    for (int k = 0; k < count; ++k) {
+        size_t r = 6 + static_cast<size_t>(k) * 12;
+        if (r + 12 > nt.size()) break;
+        uint16_t plat = be16(&nt[r]), enc = be16(&nt[r + 2]), lang = be16(&nt[r + 4]), id = be16(&nt[r + 6]);
+        uint16_t len = be16(&nt[r + 8]), o = be16(&nt[r + 10]);
+        if (id != 1 && id != 2 && id != 4) continue;
+        size_t s = static_cast<size_t>(strOff) + o;
+        if (s + len > nt.size()) continue;
+        std::string str;
+        int score;
+        if (plat == 3 && (enc == 0 || enc == 1 || enc == 10)) {
+            str = utf16be(&nt[s], len);
+            score = lang == 0x409 ? 4 : 3;
+        }
+        else if (plat == 0) {
+            str = utf16be(&nt[s], len);
+            score = 2;
+        }
+        else if (plat == 1 && enc == 0) {
+            for (size_t i = 0; i < len; ++i) {
+                unsigned char ch = nt[s + i];
+                if (ch >= 0x20 && ch < 0x7F) str += static_cast<char>(ch);
+            }
+            score = lang == 0 ? 1 : 0;
+        }
+        else {
+            continue;
+        }
+        str = trim(str);
+        if (str.empty()) continue;
+        if (id == 4 && score > fullScore) { full = str; fullScore = score; }
+        if (id == 1 && score > familyScore) { family = str; familyScore = score; }
+        if (id == 2 && score > subScore) { sub = str; subScore = score; }
+    }
+    if (!full.empty()) return full;
+    if (family.empty()) return "";
+    return sub.empty() || lower(sub) == "regular" ? family : family + " " + sub;
+}
+
+void scanFolder(fs::path const& dir, bool custom, std::vector<FontEntry>& out) {
+    std::error_code ec;
+    if (!fs::is_directory(dir, ec)) return;
+    for (auto it = fs::directory_iterator(dir, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
+        std::error_code ec2;
+        if (!it->is_regular_file(ec2)) continue;
+        auto ext = lower(toUtf8(it->path().extension()));
+        if (ext != ".ttf" && ext != ".otf" && ext != ".ttc" && ext != ".otc") continue;
+        std::ifstream f(it->path(), std::ios::binary);
+        if (!f) continue;
+        unsigned char hdr[12];
+        if (!readAt(f, 0, hdr, 12)) continue;
+        auto size = it->file_size(ec2);
+        std::vector<uint64_t> offsets;
+        if (std::memcmp(hdr, "ttcf", 4) == 0) {
+            uint32_t n = std::min<uint32_t>(be32(hdr + 8), 64);
+            std::vector<unsigned char> o(static_cast<size_t>(n) * 4);
+            if (n && readAt(f, 12, o.data(), o.size())) {
+                for (uint32_t k = 0; k < n; ++k) offsets.push_back(be32(&o[k * 4]));
+            }
+        }
+        else {
+            offsets.push_back(0);
+        }
+        for (size_t k = 0; k < offsets.size(); ++k) {
+            bool usable = false;
+            auto name = readFontName(f, offsets[k], usable);
+            if (!usable) continue;
+            if (name.empty()) {
+                name = toUtf8(it->path().stem());
+                if (offsets.size() > 1) name += " " + std::to_string(k + 1);
+            }
+            FontEntry e;
+            e.name = name;
+            e.path = it->path();
+            e.index = static_cast<int>(k);
+            e.custom = custom;
+            e.size = ec2 ? 0 : size;
+            out.push_back(std::move(e));
+        }
+    }
+}
+
+std::vector<fs::path> systemFolders() {
+    std::vector<fs::path> dirs;
+#ifdef _WIN32
+    if (auto w = _wgetenv(L"WINDIR")) dirs.push_back(fs::path(w) / L"Fonts");
+    else dirs.push_back(fs::path(L"C:\\Windows\\Fonts"));
+    if (auto l = _wgetenv(L"LOCALAPPDATA")) dirs.push_back(fs::path(l) / L"Microsoft" / L"Windows" / L"Fonts");
+#endif
+    return dirs;
+}
+
+std::vector<unsigned char> readFile(fs::path const& p) {
+    std::vector<unsigned char> data;
+    std::ifstream f(p, std::ios::binary);
+    if (!f) return data;
+    data.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+    return data;
+}
+
+// A font loaded for drawing (kept for a while: loading big fonts is slow).
+struct Loaded {
+    std::string key;
+    std::vector<unsigned char> data;
+    stbtt_fontinfo info{};
+    double capHeight = 0;   // font units
+    int ascent = 0, descent = 0, lineGap = 0;
+};
+
+std::vector<std::unique_ptr<Loaded>> s_loaded; // most recently used last
+
+std::string keyOf(FontEntry const& e) {
+    return toUtf8(e.path) + "|" + std::to_string(e.index);
+}
+
+Loaded* load(FontEntry const& e) {
+    auto key = keyOf(e);
+    for (size_t i = 0; i < s_loaded.size(); ++i) {
+        if (s_loaded[i]->key == key) {
+            auto keep = std::move(s_loaded[i]);
+            s_loaded.erase(s_loaded.begin() + static_cast<std::ptrdiff_t>(i));
+            s_loaded.push_back(std::move(keep));
+            return s_loaded.back().get();
+        }
+    }
+    auto f = std::make_unique<Loaded>();
+    f->key = key;
+    f->data = readFile(e.path);
+    if (f->data.size() < 12) return nullptr;
+    int off = stbtt_GetFontOffsetForIndex(f->data.data(), e.index);
+    if (off < 0 || !stbtt_InitFont(&f->info, f->data.data(), off)) return nullptr;
+    stbtt_GetFontVMetrics(&f->info, &f->ascent, &f->descent, &f->lineGap);
+    int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+    if (stbtt_FindGlyphIndex(&f->info, 'H') && stbtt_GetCodepointBox(&f->info, 'H', &x0, &y0, &x1, &y1) && y1 > 0) {
+        f->capHeight = y1;
+    }
+    else {
+        f->capHeight = std::max(1.0, f->ascent * 0.7);
+    }
+    if (s_loaded.size() >= 6) s_loaded.erase(s_loaded.begin());
+    s_loaded.push_back(std::move(f));
+    return s_loaded.back().get();
+}
+
+std::vector<text::Contour> glyphContours(stbtt_fontinfo const* info, int glyph, double tol) {
+    std::vector<text::Contour> out;
+    stbtt_vertex* v = nullptr;
+    int n = stbtt_GetGlyphShape(info, glyph, &v);
+    text::Pt cur{};
+    for (int k = 0; k < n; ++k) {
+        auto const& p = v[k];
+        text::Pt end{static_cast<double>(p.x), static_cast<double>(p.y)};
+        if (p.type == STBTT_vmove || out.empty()) {
+            out.emplace_back();
+            out.back().push_back(end);
+        }
+        else if (p.type == STBTT_vline) {
+            out.back().push_back(end);
+        }
+        else if (p.type == STBTT_vcurve) {
+            text::appendQuad(out.back(), cur, {static_cast<double>(p.cx), static_cast<double>(p.cy)}, end, tol);
+        }
+        else if (p.type == STBTT_vcubic) {
+            text::appendCubic(out.back(), cur, {static_cast<double>(p.cx), static_cast<double>(p.cy)},
+                              {static_cast<double>(p.cx1), static_cast<double>(p.cy1)}, end, tol);
+        }
+        else {
+            out.back().push_back(end);
+        }
+        cur = end;
+    }
+    if (v) stbtt_FreeShape(info, v);
+    std::erase_if(out, [](text::Contour const& c) { return c.size() < 3; });
+    return out;
+}
+
+std::unordered_map<std::string, std::vector<text::Piece>> s_glyphPieces;
+
+std::vector<text::Piece> const& glyphPieces(Loaded* f, int glyph, int cellsPerCap, bool smooth) {
+    auto key = f->key + "|" + std::to_string(glyph) + "|" + std::to_string(cellsPerCap) + (smooth ? "s" : "p");
+    auto it = s_glyphPieces.find(key);
+    if (it != s_glyphPieces.end()) return it->second;
+    if (s_glyphPieces.size() > 20000) s_glyphPieces.clear();
+    double cell = f->capHeight / cellsPerCap;
+    text::Options o;
+    o.cell = cell;
+    o.smooth = smooth;
+    o.samples = 4;
+    auto pieces = text::decompose(glyphContours(&f->info, glyph, cell * 0.1), o);
+    return s_glyphPieces.emplace(key, std::move(pieces)).first->second;
+}
+
+double round3(double v) {
+    return std::round(v * 1000.0) / 1000.0;
+}
+
+std::string strField(matjson::Value const& req, char const* key, std::string def) {
+    return req.contains(key) && req[key].isString() ? req[key].asString().unwrap() : def;
+}
+
+double numField(matjson::Value const& req, char const* key, double def) {
+    return req.contains(key) && req[key].isNumber() ? req[key].asDouble().unwrapOr(def) : def;
+}
+
+} // namespace
+
+std::vector<FontEntry> const& list(bool rescan) {
+    static std::vector<FontEntry> s_fonts;
+    static bool s_scanned = false;
+    if (s_scanned && !rescan) return s_fonts;
+    s_scanned = true;
+    std::vector<FontEntry> all;
+    scanFolder(customFolder(), true, all);
+    for (auto const& d : systemFolders()) scanFolder(d, false, all);
+    // one entry per name (the user's own fonts win)
+    std::set<std::string> seen;
+    std::vector<FontEntry> unique;
+    for (auto& e : all) {
+        if (seen.insert(lower(e.name)).second) unique.push_back(std::move(e));
+    }
+    std::sort(unique.begin(), unique.end(), [](FontEntry const& a, FontEntry const& b) { return lower(a.name) < lower(b.name); });
+    s_fonts = std::move(unique);
+    s_glyphPieces.clear();
+    s_loaded.clear();
+    log::info("Found {} fonts", s_fonts.size());
+    return s_fonts;
+}
+
+fs::path customFolder() {
+    auto dir = Mod::get()->getSaveDir() / "fonts";
+    (void)utils::file::createDirectoryAll(dir);
+    auto path = fromUtf8(dir.string());
+    std::error_code ec;
+    auto readme = path / "README.txt";
+    if (!fs::exists(readme, ec)) {
+        std::ofstream f(readme);
+        f << "Put your own fonts here (.ttf, .otf or .ttc files), then press Refresh in the Text tool's font list.\n";
+    }
+    return path;
+}
+
+void openCustomFolder() {
+    (void)customFolder();
+    utils::file::openFolder(Mod::get()->getSaveDir() / "fonts");
+}
+
+FontEntry const* find(std::string const& name) {
+    auto const& all = list();
+    auto want = lower(trim(name));
+    if (want.empty()) return nullptr;
+    FontEntry const* prefix = nullptr;
+    FontEntry const* contains = nullptr;
+    for (auto const& e : all) {
+        auto n = lower(e.name);
+        if (n == want) return &e;
+        if (n.starts_with(want) && (!prefix || e.name.size() < prefix->name.size())) prefix = &e;
+        if (n.find(want) != std::string::npos && (!contains || e.name.size() < contains->name.size())) contains = &e;
+    }
+    return prefix ? prefix : contains;
+}
+
+matjson::Value fontList() {
+    std::vector<matjson::Value> out;
+    for (auto const& e : list()) {
+        out.push_back(matjson::makeObject({{"name", e.name}, {"custom", e.custom}}));
+    }
+    return matjson::Value(std::move(out));
+}
+
+matjson::Value textShapes(matjson::Value const& req) {
+    if (!req.isObject()) throw std::runtime_error("gd.text_shapes needs a table of options");
+    auto fontName = strField(req, "font", "Arial");
+    auto const* entry = find(fontName);
+    if (!entry) {
+        throw std::runtime_error("no font named '" + fontName + "' (" + std::to_string(list().size()) +
+                                 " fonts installed; gd.fonts() lists them)");
+    }
+    Loaded* f = load(*entry);
+    if (!f) throw std::runtime_error("couldn't read the font '" + entry->name + "'");
+
+    double const size = std::clamp(numField(req, "size", 60), 1.0, 20000.0);
+    int const quality = std::clamp(static_cast<int>(std::lround(numField(req, "quality", 5))), 1, 10);
+    static constexpr int CELLS[] = {5, 7, 9, 12, 15, 19, 24, 30, 38, 48};
+    int const cellsPerCap = CELLS[quality - 1];
+    bool smooth = true;
+    if (req.contains("smooth") && req["smooth"].isBool()) smooth = req["smooth"].asBool().unwrapOr(true);
+    double const spacing = numField(req, "spacing", 0);
+    double const lineSpacing = std::clamp(numField(req, "line_spacing", 1), 0.2, 10.0);
+    auto const align = lower(strField(req, "align", "center"));
+    auto const text = strField(req, "text", "");
+
+    double const s = size / f->capHeight; // font units -> GD units
+    double lineH = (f->ascent - f->descent + f->lineGap) * s * lineSpacing;
+    if (!(lineH > 0)) lineH = size * 1.4 * lineSpacing;
+
+    std::vector<std::string> lines;
+    {
+        std::string cur;
+        for (char ch : text) {
+            if (ch == '\n') {
+                lines.push_back(cur);
+                cur.clear();
+            }
+            else if (ch != '\r') {
+                cur += ch;
+            }
+        }
+        lines.push_back(cur);
+    }
+
+    std::set<uint32_t> missing;
+    std::vector<std::vector<text::Piece>> linePieces(lines.size());
+    std::vector<double> widths(lines.size(), 0);
+    size_t total = 0;
+    int const spaceGlyph = stbtt_FindGlyphIndex(&f->info, ' ');
+    for (size_t li = 0; li < lines.size(); ++li) {
+        double const base = -static_cast<double>(li) * lineH;
+        double penFU = 0, extra = 0;
+        int prev = 0;
+        bool first = true;
+        for (uint32_t cp : decodeUtf8(lines[li])) {
+            int g = stbtt_FindGlyphIndex(&f->info, static_cast<int>(cp == '\t' ? ' ' : cp));
+            if (g == 0) {
+                if (cp == ' ' || cp == '\t') g = spaceGlyph;
+                if (g == 0) {
+                    if (cp == ' ' || cp == '\t') {
+                        penFU += f->capHeight * 0.3; // a font without a space
+                    }
+                    else {
+                        missing.insert(cp);
+                    }
+                    continue;
+                }
+            }
+            if (!first) {
+                penFU += stbtt_GetGlyphKernAdvance(&f->info, prev, g);
+                extra += spacing;
+            }
+            double const gx = penFU * s + extra;
+            for (auto p : glyphPieces(f, g, cellsPerCap, smooth)) {
+                p.x0 = gx + p.x0 * s;
+                p.x1 = gx + p.x1 * s;
+                p.y0 = base + p.y0 * s;
+                p.y1 = base + p.y1 * s;
+                linePieces[li].push_back(p);
+            }
+            total = 0;
+            for (auto const& lp : linePieces) total += lp.size();
+            if (total > 30000) throw std::runtime_error("that text needs more than 30000 objects; use less text or a lower quality");
+            int adv = 0, lsb = 0;
+            stbtt_GetGlyphHMetrics(&f->info, g, &adv, &lsb);
+            penFU += adv;
+            prev = g;
+            first = false;
+        }
+        widths[li] = penFU * s + extra;
+    }
+
+    double maxW = 0;
+    for (double w : widths) maxW = std::max(maxW, w);
+    std::vector<matjson::Value> pieces;
+    double bx0 = 0, by0 = 0, bx1 = 0, by1 = 0;
+    bool any = false;
+    for (size_t li = 0; li < lines.size(); ++li) {
+        double shift = 0;
+        if (align == "center") shift = (maxW - widths[li]) / 2;
+        else if (align == "right") shift = maxW - widths[li];
+        for (auto const& p : linePieces[li]) {
+            double x0 = p.x0 + shift, x1 = p.x1 + shift;
+            if (!any) {
+                bx0 = x0; bx1 = x1; by0 = p.y0; by1 = p.y1;
+                any = true;
+            }
+            bx0 = std::min(bx0, x0);
+            bx1 = std::max(bx1, x1);
+            by0 = std::min(by0, p.y0);
+            by1 = std::max(by1, p.y1);
+            pieces.push_back(matjson::makeObject({
+                {"t", std::string(p.tri ? "t" : "r")},
+                {"x0", round3(x0)}, {"y0", round3(p.y0)}, {"x1", round3(x1)}, {"y1", round3(p.y1)},
+                {"c", p.corner},
+            }));
+        }
+    }
+
+    std::string miss;
+    int shown = 0;
+    for (auto cp : missing) {
+        if (shown++ >= 20) break;
+        appendUtf8(miss, cp);
+    }
+    auto out = matjson::Value::object();
+    out["font"] = entry->name;
+    out["pieces"] = matjson::Value(std::move(pieces));
+    out["bounds"] = matjson::makeObject({{"min_x", round3(bx0)}, {"max_x", round3(bx1)}, {"min_y", round3(by0)}, {"max_y", round3(by1)}});
+    out["width"] = round3(maxW);
+    out["missing"] = miss;
+    return out;
+}
+
+bool renderPreview(FontEntry const& font, std::string const& text, int heightPx, std::vector<std::uint8_t>& rgba,
+                   int& w, int& h) {
+    if (font.size > (8u << 20) || heightPx < 4 || heightPx > 200) return false;
+    auto data = readFile(font.path);
+    if (data.size() < 12) return false;
+    stbtt_fontinfo info{};
+    int off = stbtt_GetFontOffsetForIndex(data.data(), font.index);
+    if (off < 0 || !stbtt_InitFont(&info, data.data(), off)) return false;
+    float scale = stbtt_ScaleForPixelHeight(&info, static_cast<float>(heightPx));
+    int asc = 0, desc = 0, gap = 0;
+    stbtt_GetFontVMetrics(&info, &asc, &desc, &gap);
+    int baseline = static_cast<int>(std::ceil(asc * scale)) + 1;
+    h = static_cast<int>(std::ceil((asc - desc) * scale)) + 3;
+
+    std::vector<std::pair<int, float>> glyphs;
+    float pen = 1;
+    int prev = 0;
+    for (uint32_t cp : decodeUtf8(text)) {
+        int g = stbtt_FindGlyphIndex(&info, static_cast<int>(cp));
+        if (g == 0) continue;
+        if (prev) pen += scale * stbtt_GetGlyphKernAdvance(&info, prev, g);
+        glyphs.push_back({g, pen});
+        int adv = 0, lsb = 0;
+        stbtt_GetGlyphHMetrics(&info, g, &adv, &lsb);
+        pen += adv * scale;
+        prev = g;
+    }
+    if (glyphs.empty()) return false;
+    w = std::min(1024, static_cast<int>(std::ceil(pen)) + 2);
+    if (w <= 2 || h <= 2 || h > 300) return false;
+    std::vector<unsigned char> alpha(static_cast<size_t>(w) * h, 0);
+    std::vector<unsigned char> buf;
+    for (auto const& [g, x] : glyphs) {
+        int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+        stbtt_GetGlyphBitmapBox(&info, g, scale, scale, &x0, &y0, &x1, &y1);
+        int gw = x1 - x0, gh = y1 - y0;
+        if (gw <= 0 || gh <= 0 || gw > 2048 || gh > 2048) continue;
+        buf.assign(static_cast<size_t>(gw) * gh, 0);
+        stbtt_MakeGlyphBitmap(&info, buf.data(), gw, gh, gw, scale, scale, g);
+        int ox = static_cast<int>(std::lround(x)) + x0, oy = baseline + y0;
+        for (int yy = 0; yy < gh; ++yy) {
+            int ty = oy + yy;
+            if (ty < 0 || ty >= h) continue;
+            for (int xx = 0; xx < gw; ++xx) {
+                int tx = ox + xx;
+                if (tx < 0 || tx >= w) continue;
+                auto& d = alpha[static_cast<size_t>(ty) * w + tx];
+                d = std::max(d, buf[static_cast<size_t>(yy) * gw + xx]);
+            }
+        }
+    }
+    rgba.assign(static_cast<size_t>(w) * h * 4, 255);
+    for (size_t i = 0; i < alpha.size(); ++i) rgba[i * 4 + 3] = alpha[i];
+    return true;
+}
+
+} // namespace cgd::fonts

@@ -16,6 +16,7 @@
 //   gd.used_groups() -> set   gd.free_group(count?, start?) -> first of `count` adjacent free groups
 //   gd.select{uids}           gd.color(id)          gd.set_color(id, {r,g,b,opacity,blending})
 //   gd.notify(text)           gd.params             print(...)
+//   gd.fonts() -> {{name, custom}}   gd.text_shapes{text, font, size, quality, smooth, spacing, ...}
 // An object is a table: uid, id, x, y, selected, props (raw key -> string) and
 // friendly fields for the keys it has (rotation, scale, groups = {..}, color1, ...).
 
@@ -23,6 +24,7 @@
 
 #include <map>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -49,6 +51,13 @@ public:
     // min_x, max_x, min_y, max_y, cx, cy, ground_y of the user's view.
     virtual std::map<std::string, double> view() = 0;
     virtual std::optional<ColorInfo> color(int id) = 0;
+    // Text made of objects (gd.fonts / gd.text_shapes, see fonts/FontLibrary.hpp).
+    // Only the game has fonts; elsewhere these say so.
+    virtual matjson::Value fonts() { return matjson::Value::array(); }
+    virtual matjson::Value textShapes(matjson::Value const& request) {
+        (void)request;
+        throw std::runtime_error("fonts aren't available here");
+    }
 };
 
 struct Options {

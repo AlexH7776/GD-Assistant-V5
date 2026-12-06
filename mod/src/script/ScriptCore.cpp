@@ -722,6 +722,19 @@ int l_set_color(lua_State* L) {
     return 0;
 }
 
+int l_fonts(lua_State* L) {
+    pushJson(L, ctxOf(L)->host->fonts());
+    return 1;
+}
+
+int l_text_shapes(lua_State* L) {
+    luaL_checktype(L, 1, LUA_TTABLE);
+    auto request = toJson(L, 1);
+    auto result = ctxOf(L)->host->textShapes(request);
+    pushJson(L, result);
+    return 1;
+}
+
 int l_notify(lua_State* L) {
     auto c = ctxOf(L);
     size_t len;
@@ -781,6 +794,7 @@ void openSandbox(lua_State* L) {
         {"used_groups", safe<l_used_groups>}, {"free_group", safe<l_free_group>},
         {"view", safe<l_view>}, {"select", safe<l_select>},
         {"color", safe<l_color>}, {"set_color", safe<l_set_color>}, {"notify", safe<l_notify>},
+        {"fonts", safe<l_fonts>}, {"text_shapes", safe<l_text_shapes>},
         {nullptr, nullptr},
     };
     luaL_newlib(L, GD);

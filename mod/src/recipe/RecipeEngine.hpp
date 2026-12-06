@@ -63,6 +63,7 @@ struct ParamInfo {
     std::string buttonCall;        // ...that calls this Lua function
     bool slider = false;           // number/int params with min and max: show a slider under the field
     bool autoFree = false;         // group params: fill in the next free group(s) when the popup opens
+    std::string picker;            // text params: "font" adds a font list button
 };
 
 struct CompiledRecipe; // opaque

@@ -7,6 +7,7 @@
 #include "ToolStore.hpp"
 #include "UIRules.hpp"
 #include "VersionsUI.hpp"
+#include "font/FontPicker.hpp"
 #include "script/GameScript.hpp"
 
 #include <Geode/binding/ButtonSprite.hpp>
@@ -380,7 +381,7 @@ bool ToolParamsPopup::initParams(Recipe const& recipe) {
     int cols = n > 4 ? 2 : 1;
     int rows = static_cast<int>((n + cols - 1) / cols);
     bool anyButton = std::any_of(recipe.params.begin(), recipe.params.end(), [](ParamInfo const& p) {
-        return p.type == "group" || !p.buttonCall.empty();
+        return p.type == "group" || !p.buttonCall.empty() || !p.picker.empty();
     });
     bool anySlider = std::any_of(recipe.params.begin(), recipe.params.end(), [](ParamInfo const& p) { return p.slider; });
     // sliders sit under their label + field, so rows get taller when there are any
@@ -461,15 +462,18 @@ bool ToolParamsPopup::initParams(Recipe const& recipe) {
             }
         }
 
-        std::string btnLabel = !p.buttonLabel.empty() ? p.buttonLabel : (p.type == "group" ? "Next free" : "");
+        std::string btnLabel = !p.buttonLabel.empty() ? p.buttonLabel
+            : p.type == "group" ? "Next free"
+            : p.picker == "font" ? "Fonts" : "";
         if (!btnLabel.empty()) {
             auto spr = ButtonSprite::create(btnLabel.c_str(), "goldFont.fnt", "GJ_button_04.png", .8f);
             spr->setScale(std::min(.45f, (btnW - 4.f) / std::max(1.f, spr->getContentWidth())));
-            std::string id = p.id, call = p.buttonCall;
+            std::string id = p.id, call = p.buttonCall, picker = p.buttonLabel.empty() ? p.picker : "";
             int count = p.count;
-            auto btn = CCMenuItemExt::createSpriteExtra(spr, [this, id, call, count](CCMenuItemSpriteExtra*) {
-                if (call.empty()) this->onNextFree(id, count);
-                else this->onScriptButton(call);
+            auto btn = CCMenuItemExt::createSpriteExtra(spr, [this, id, call, count, picker](CCMenuItemSpriteExtra*) {
+                if (!call.empty()) this->onScriptButton(call);
+                else if (picker == "font") this->onPickFont(id);
+                else this->onNextFree(id, count);
             });
             btn->setPosition({x0 + colW - btnW / 2.f - 2.f, y});
             m_buttonMenu->addChild(btn);
@@ -518,6 +522,15 @@ void ToolParamsPopup::setParam(std::string const& id, matjson::Value const& valu
         bool on = value.isBool() ? value.asBool().unwrapOr(false) : (value.isNumber() && value.asDouble().unwrapOr(0) != 0);
         toggler->toggle(on);
     }
+}
+
+void ToolParamsPopup::onPickFont(std::string const& id) {
+    std::string current;
+    for (auto const& [pid, input] : m_inputs) {
+        if (pid == id) current = input->getString();
+    }
+    Ref<ToolParamsPopup> self = this;
+    FontPickerPopup::open(current, [self, id](std::string const& name) { self->setParam(id, matjson::Value(name)); });
 }
 
 void ToolParamsPopup::onNextFree(std::string const& id, int count) {

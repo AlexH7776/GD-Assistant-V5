@@ -14,6 +14,7 @@
 #include "ToolStore.hpp"
 #include "ToolsUI.hpp"
 #include "UIRules.hpp"
+#include "font/TextTool.hpp"
 
 #include <Geode/Geode.hpp>
 #include <Geode/modify/EditorUI.hpp>
@@ -265,6 +266,7 @@ void refreshEditorToolButtons() {
 
 $on_mod(Loaded) {
     (void)ToolStore::get(); // load saved tools early
+    cgd::fonts::installTextTool();
     // v2.4.2 put Quick Translate by Copy/Paste in code; that's a tool setting now (placement).
     if (!Mod::get()->getSavedValue<bool>("placement-migrated", false)) {
         Mod::get()->setSavedValue("placement-migrated", true);

@@ -693,6 +693,10 @@ def validate_recipe(recipe) -> dict:
                 if ptype != "group":
                     raise RecipeError(f"param '{pid}': auto_free is only for group params")
                 np["auto_free"] = True
+        if "picker" in p:
+            if p["picker"] != "font" or ptype != "text":
+                raise RecipeError(f"param '{pid}': picker must be \"font\" (only for text params)")
+            np["picker"] = "font"
         norm_params.append(np)
     out = {
         "id": rid, "name": name, "label": label, "description": desc,

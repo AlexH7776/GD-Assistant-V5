@@ -130,7 +130,15 @@ gd.select{uids}               -- tool scripts: what to select afterwards
 gd.color(id) -> {r,g,b,opacity,blending}    gd.set_color(id, {r=,g=,b=,opacity=,blending=})
 gd.notify(text)               -- a small popup in the editor
 gd.params                     -- the tool's parameter values;  gd.grid = 30;  print(...) output comes back to you
+gd.fonts() -> {{name=, custom=}}  -- installed Windows fonts + the user's fonts folder
+gd.text_shapes{text=, font=, size=, quality=1-10, smooth=true, spacing=0, line_spacing=1, align="center"}
+    -- text cut into few pieces: {font=, pieces={{t="r"|"t", x0=,y0=,x1=,y1=, c=}}, bounds={min_x,max_x,min_y,max_y}, missing=}
+    -- size = capital-letter height in units; spacing = extra units between letters; "\n" starts a new line.
+    -- "r" = rectangle -> object 211 (solid 30x30 square) with scale_x = w/30, scale_y = h/30 at the box center.
+    -- "t" = right triangle with legs along x/y, right angle at corner c (0 bottom-left, 1 bottom-right, 2 top-left,
+    --       3 top-right) -> object 693 (solid slope, right angle bottom-right): flip_x for c 0/2, flip_y for c 2/3.
 ```
+The built-in **Text** tool (id `text`) uses these; change it with `get_tools` / `create_tool` like any tool.
 An object is a table: `uid, id, x, y, selected`, friendly fields for the keys it has (`rotation, scale, scale_x, scale_y, flip_x, flip_y, groups = {1,2}, color1, color2, z_layer, z_order, editor_layer, target_group, duration, move_x, move_y, easing, opacity, touch_triggered, spawn_triggered, multi_trigger, text, ...`) and `props` (every raw key -> string). Change fields and call `gd.update(o)`; `gd.add(o)` on a copied object duplicates it. Friendly fields win over `props`; set `props["key"]` for anything else.
 
 ```
@@ -147,6 +155,7 @@ return g
 
 Script tools: in `create_tool`, give `"script"` instead of `"run"`. The script defines `function run(params)`, which runs when the user presses the button (after the parameter popup). Params work like recipe params, plus:
 - `"type": "group"`: a group number field with a **Next free** button (finds a free group like the editor's Edit Group menu). `"count": 2` finds 2 adjacent free groups (e.g. object group + center group). `"auto_free": true` fills the field with the next free group(s) every time the popup opens.
+- `"picker": "font"` on a text param: a **Fonts** button that opens a font list with previews (and the user's fonts folder).
 - `"slider": true` on a number/int param that has `min` and `max`: shows a slider under the field (like the move trigger's easing rate), linked to the typed value.
 - `"button": {"label": "Mirror", "call": "fill_mirror"}` on any param: a button next to the field that calls your Lua function `fill_mirror(params)`. It returns a table of new field values, e.g. `return {group = 5, center = 6}`. Button functions only fill in fields; they don't change the level.
 The script's top level should only define functions. `selection: required` makes the button complain when nothing is selected.

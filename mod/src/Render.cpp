@@ -747,6 +747,61 @@ matjson::Value preview(LevelEditorLayer* lel, std::vector<int> const& ids, int c
     return out;
 }
 
+bool objectMask(LevelEditorLayer* lel, int id, int res, fit::ShapeMask& out) {
+    auto ui = lel ? lel->m_editorUI : nullptr;
+    if (!ui || id <= 0) return false;
+    auto arr = CCArray::create();
+    auto spr = ui->spriteFromObjectString(fmt::format("1,{},2,0,3,0", id), true, false, 1, arr, nullptr, nullptr);
+    if (!spr) return false;
+    collectObjects(spr, arr);
+    auto size = spr->getContentSize();
+    if (arr->count() == 0 || size.width <= 0 || size.height <= 0) return false;
+    styleCopies(lel, arr);
+
+    float csf = CCDirector::get()->getContentScaleFactor();
+    if (csf <= 0) csf = 1.f;
+    float const k = 1.f / csf;
+    int const px = std::clamp(res, 16, 256);
+    double const maxSide = std::max(size.width, size.height);
+    double const unitsPerPx = maxSide * 1.04 / px; // a little margin around the object
+    auto rt = CCRenderTexture::create(static_cast<int>(std::ceil(px * k)), static_cast<int>(std::ceil(px * k)),
+                                      kCCTexture2DPixelFormat_RGBA8888);
+    if (!rt) return false;
+    spr->setAnchorPoint({.5f, .5f});
+    spr->setScale(static_cast<float>(k / unitsPerPx));
+    spr->setPosition({px * k / 2.f, px * k / 2.f});
+    rt->beginWithClear(0.f, 0.f, 0.f, 0.f);
+    spr->visit();
+    rt->end();
+
+    CCImage* img = rt->newCCImage(true);
+    if (!img) return false;
+    int w = img->getWidth(), h = img->getHeight();
+    unsigned char const* data = img->getData();
+    if (!data || !img->hasAlpha() || w <= 0 || h <= 0) {
+        img->release();
+        return false;
+    }
+    out.id = id;
+    out.w = w;
+    out.h = h;
+    out.px = unitsPerPx * px / w; // units per image pixel
+    out.x0 = -w / 2.0 * out.px;
+    out.y0 = -h / 2.0 * out.px;
+    out.bits.assign(static_cast<size_t>(w) * h, 0);
+    int on = 0;
+    for (int row = 0; row < h; ++row) {
+        for (int col = 0; col < w; ++col) {
+            bool solid = data[(static_cast<size_t>(row) * w + col) * 4 + 3] > 127;
+            // image rows run top-down; the mask's row 0 is the bottom
+            out.bits[static_cast<size_t>(h - 1 - row) * w + col] = solid ? 1 : 0;
+            on += solid ? 1 : 0;
+        }
+    }
+    img->release();
+    return on > 0;
+}
+
 matjson::Value editorUI(LevelEditorLayer* lel, int widthPx, bool grid, bool popups,
                         std::vector<std::pair<std::string, CCRect>> const& marks) {
     auto dir = CCDirector::get();

@@ -29,3 +29,9 @@ CXX="${CXX:-g++}"
   "$ROOT/tests/cpp/test_text.cpp" "$ROOT/mod/src/font/TextShapes.cpp" \
   -o "$OUT/test_text"
 "$OUT/test_text"
+
+# Search-based fitting of objects to letters
+"$CXX" -std=c++23 -O2 -g ${SAN:-} -Wall -Wextra -Wno-unused-parameter \
+  "$ROOT/tests/cpp/test_fit.cpp" "$ROOT/mod/src/font/ShapeFit.cpp" \
+  -o "$OUT/test_fit"
+"$OUT/test_fit"

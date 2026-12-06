@@ -1,3 +1,6 @@
+# v2.9.0
+- Text tool "Smart shapes": letters are built from a few stretched, skewed and rotated objects (square, slope, circle, crescent, blob, horn) fitted to each letter by search, instead of many little squares. Quality sets how close the fit gets. Letters are cached, so repeats are instant.
+
 # v2.8.0
 - New **Text** tool: writes text made of objects in any font installed in Windows, or your own (Fonts > Folder: drop .ttf/.otf files there and press Refresh). Settings for height, quality (smoother letters vs. fewer objects), smooth edges, letter spacing, color channel and group.
 - Letters are built from as few pieces as possible: stretched squares plus slopes along slanted and curved edges.

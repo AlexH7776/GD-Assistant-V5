@@ -1,8 +1,11 @@
 #include "FontLibrary.hpp"
 
+#include "ShapeFit.hpp"
 #include "TextShapes.hpp"
+#include "../Render.hpp"
 
 #include <Geode/Geode.hpp>
+#include <Geode/binding/LevelEditorLayer.hpp>
 #include <Geode/utils/file.hpp>
 
 #define STB_TRUETYPE_IMPLEMENTATION
@@ -357,6 +360,70 @@ double round3(double v) {
     return std::round(v * 1000.0) / 1000.0;
 }
 
+// ---- fit mode: objects fitted by search (ShapeFit) ----
+std::map<int, std::shared_ptr<fit::ShapeMask>> s_masks;
+
+std::shared_ptr<fit::ShapeMask> maskFor(int id) {
+    auto it = s_masks.find(id);
+    if (it != s_masks.end()) return it->second;
+    auto m = std::make_shared<fit::ShapeMask>();
+    std::shared_ptr<fit::ShapeMask> res;
+    if (render::objectMask(LevelEditorLayer::get(), id, 96, *m)) res = m;
+    s_masks[id] = res;
+    return res;
+}
+
+std::unordered_map<std::string, std::vector<fit::Placed>> s_glyphFits;
+
+// Placed shapes for one glyph in letter units (capital height = 1).
+std::vector<fit::Placed> const& glyphFit(Loaded* f, int glyph, int quality, std::vector<fit::ShapeMask> const& lib,
+                                         std::string const& libKey) {
+    auto key = f->key + "|" + std::to_string(glyph) + "|" + std::to_string(quality) + "|" + libKey;
+    auto it = s_glyphFits.find(key);
+    if (it != s_glyphFits.end()) return it->second;
+    if (s_glyphFits.size() > 5000) s_glyphFits.clear();
+
+    std::vector<fit::Placed> placed;
+    auto contours = glyphContours(&f->info, glyph, f->capHeight * 0.003);
+    double minX = 1e18, minY = 1e18, maxX = -1e18, maxY = -1e18;
+    for (auto& c : contours) {
+        for (auto& p : c) {
+            p.x /= f->capHeight;
+            p.y /= f->capHeight;
+            minX = std::min(minX, p.x);
+            maxX = std::max(maxX, p.x);
+            minY = std::min(minY, p.y);
+            maxY = std::max(maxY, p.y);
+        }
+    }
+    if (!contours.empty() && minX < maxX && minY < maxY) {
+        int const cellsPerCap = static_cast<int>(22 + 4.2 * quality);
+        double const cell = 1.0 / cellsPerCap;
+        int const pad = 3;
+        fit::Target t;
+        t.cell = cell;
+        t.ox = minX - pad * cell;
+        t.oy = minY - pad * cell;
+        t.W = static_cast<int>(std::ceil((maxX - minX) / cell)) + 2 * pad;
+        t.H = static_cast<int>(std::ceil((maxY - minY) / cell)) + 2 * pad;
+        if (static_cast<long>(t.W) * t.H <= 200000) {
+            t.inside = text::rasterize(contours, t.ox, t.oy, t.cell, t.W, t.H);
+            double const q = quality;
+            fit::Settings s;
+            s.coverage = 0.85 + 0.014 * q;
+            s.spillWeight = 4 + q;
+            s.maxSpill = 0.07 - 0.005 * q;
+            s.candidates = 10 + 3 * quality;
+            s.iterations = 120 + 25 * quality;
+            s.maxShapes = 20 + 6 * quality;
+            s.minGain = 0.012 - 0.001 * q;
+            s.seed = 1234567u + static_cast<uint32_t>(glyph) * 2654435761u;
+            placed = fit::fitShapes(t, lib, s);
+        }
+    }
+    return s_glyphFits.emplace(key, std::move(placed)).first->second;
+}
+
 std::string strField(matjson::Value const& req, char const* key, std::string def) {
     return req.contains(key) && req[key].isString() ? req[key].asString().unwrap() : def;
 }
@@ -452,6 +519,28 @@ matjson::Value textShapes(matjson::Value const& req) {
     auto const align = lower(strField(req, "align", "center"));
     auto const text = strField(req, "text", "");
 
+    // fit mode: objects from a library fitted by search (see ShapeFit)
+    bool const fitMode = lower(strField(req, "method", "grid")) == "fit";
+    std::vector<fit::ShapeMask> lib;
+    std::string libKey;
+    if (fitMode) {
+        std::vector<int> ids;
+        if (req.contains("shapes") && req["shapes"].isArray()) {
+            for (auto const& v : req["shapes"]) {
+                if (v.isNumber()) ids.push_back(static_cast<int>(v.asDouble().unwrapOr(0)));
+            }
+        }
+        if (ids.empty()) ids = {211, 693, 3637, 3904, 3896, 3903};
+        for (int id : ids) {
+            if (auto m = maskFor(id)) {
+                lib.push_back(*m);
+                libKey += std::to_string(id) + ",";
+            }
+        }
+        if (lib.empty()) throw std::runtime_error("couldn't read the shapes' outlines (is the editor open?)");
+    }
+    std::vector<std::vector<fit::Placed>> lineFits;
+
     double const s = size / f->capHeight; // font units -> GD units
     double lineH = (f->ascent - f->descent + f->lineGap) * s * lineSpacing;
     if (!(lineH > 0)) lineH = size * 1.4 * lineSpacing;
@@ -473,6 +562,7 @@ matjson::Value textShapes(matjson::Value const& req) {
 
     std::set<uint32_t> missing;
     std::vector<std::vector<text::Piece>> linePieces(lines.size());
+    lineFits.resize(lines.size());
     std::vector<double> widths(lines.size(), 0);
     size_t total = 0;
     int const spaceGlyph = stbtt_FindGlyphIndex(&f->info, ' ');
@@ -500,15 +590,27 @@ matjson::Value textShapes(matjson::Value const& req) {
                 extra += spacing;
             }
             double const gx = penFU * s + extra;
-            for (auto p : glyphPieces(f, g, cellsPerCap, smooth)) {
-                p.x0 = gx + p.x0 * s;
-                p.x1 = gx + p.x1 * s;
-                p.y0 = base + p.y0 * s;
-                p.y1 = base + p.y1 * s;
-                linePieces[li].push_back(p);
+            if (fitMode) {
+                for (auto p : glyphFit(f, g, quality, lib, libKey)) {
+                    p.x = gx + p.x * size;
+                    p.y = base + p.y * size;
+                    p.sx *= size;
+                    p.sy *= size;
+                    lineFits[li].push_back(p);
+                }
+            }
+            else {
+                for (auto p : glyphPieces(f, g, cellsPerCap, smooth)) {
+                    p.x0 = gx + p.x0 * s;
+                    p.x1 = gx + p.x1 * s;
+                    p.y0 = base + p.y0 * s;
+                    p.y1 = base + p.y1 * s;
+                    linePieces[li].push_back(p);
+                }
             }
             total = 0;
             for (auto const& lp : linePieces) total += lp.size();
+            for (auto const& lf : lineFits) total += lf.size();
             if (total > 30000) throw std::runtime_error("that text needs more than 30000 objects; use less text or a lower quality");
             int adv = 0, lsb = 0;
             stbtt_GetGlyphHMetrics(&f->info, g, &adv, &lsb);
@@ -542,6 +644,35 @@ matjson::Value textShapes(matjson::Value const& req) {
                 {"t", std::string(p.tri ? "t" : "r")},
                 {"x0", round3(x0)}, {"y0", round3(p.y0)}, {"x1", round3(x1)}, {"y1", round3(p.y1)},
                 {"c", p.corner},
+            }));
+        }
+        for (auto p : lineFits[li]) {
+            p.x += shift;
+            double c[8];
+            fit::placedCorners(p, lib[p.shape], c);
+            for (int k = 0; k < 4; ++k) {
+                if (!any) {
+                    bx0 = bx1 = c[0];
+                    by0 = by1 = c[1];
+                    any = true;
+                }
+                bx0 = std::min(bx0, c[2 * k]);
+                bx1 = std::max(bx1, c[2 * k]);
+                by0 = std::min(by0, c[2 * k + 1]);
+                by1 = std::max(by1, c[2 * k + 1]);
+            }
+            // GD keys: 132 = X axis angle (also written as rotation), 131 = Y axis angle
+            auto norm = [](double a) {
+                a = std::fmod(a, 360.0);
+                if (a > 180) a -= 360;
+                if (a <= -180) a += 360;
+                return std::round(a * 100.0) / 100.0;
+            };
+            pieces.push_back(matjson::makeObject({
+                {"id", lib[p.shape].id},
+                {"x", round3(p.x)}, {"y", round3(p.y)},
+                {"sx", std::round(p.sx * 10000.0) / 10000.0}, {"sy", std::round(p.sy * 10000.0) / 10000.0},
+                {"ax", norm(p.ax)}, {"ay", norm(p.ay)},
             }));
         }
     }

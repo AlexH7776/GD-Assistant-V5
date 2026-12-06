@@ -45,6 +45,10 @@ std::vector<Piece> decompose(std::vector<Contour> const& contours, Options const
 void appendQuad(Contour& out, Pt p0, Pt p1, Pt p2, double tol);
 void appendCubic(Contour& out, Pt p0, Pt p1, Pt p2, Pt p3, double tol);
 
+// Which cell centers of a W x H grid (cell (i, j) spans ox + i*cell ...) are
+// inside the outline. Row 0 = bottom.
+std::vector<uint8_t> rasterize(std::vector<Contour> const& contours, double ox, double oy, double cell, int W, int H);
+
 // Nonzero-winding point test.
 bool insideOutline(std::vector<Contour> const& contours, double x, double y);
 

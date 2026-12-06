@@ -5,6 +5,8 @@
 // EditorUI::spriteFromObjectString, the same thing that draws saved custom
 // objects, on copies of the objects.
 
+#include "font/ShapeFit.hpp"
+
 #include <Geode/Geode.hpp>
 
 #include <optional>
@@ -23,6 +25,10 @@ matjson::Value level(LevelEditorLayer* lel, double minX, double maxX, double min
 
 // A labeled sheet showing what each object ID looks like.
 matjson::Value preview(LevelEditorLayer* lel, std::vector<int> const& ids, int columns);
+
+// The silhouette of one object at scale 1 (centered on its position), for
+// fitting objects to text. `res` = image size in pixels.
+bool objectMask(LevelEditorLayer* lel, int id, int res, fit::ShapeMask& out);
 
 // A screenshot of the editor's interface as the user sees it (level + EditorUI),
 // in screen points. Popups (like the chat) are hidden unless `popups`. Optional

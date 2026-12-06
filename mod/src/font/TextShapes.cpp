@@ -290,6 +290,24 @@ void appendCubic(Contour& out, Pt p0, Pt p1, Pt p2, Pt p3, double tol) {
     }
 }
 
+std::vector<uint8_t> rasterize(std::vector<Contour> const& contours, double ox, double oy, double cell, int W, int H) {
+    Grid g;
+    g.W = W;
+    g.H = H;
+    g.S = 1;
+    g.FW = W;
+    g.FH = H;
+    if (W <= 0 || H <= 0 || cell <= 0) return {};
+    std::vector<Contour> cc;
+    for (auto const& c : contours) {
+        Contour t;
+        for (auto const& p : c) t.push_back({(p.x - ox) / cell, (p.y - oy) / cell});
+        if (t.size() >= 3) cc.push_back(std::move(t));
+    }
+    fillInside(g, cc);
+    return g.inside;
+}
+
 bool insideOutline(std::vector<Contour> const& contours, double x, double y) {
     int wind = 0;
     for (auto const& c : contours) {

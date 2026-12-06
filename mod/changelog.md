@@ -1,3 +1,6 @@
+# v2.9.1
+- Text tool quality goes up to 20 for Smart shapes: finer fit and harder search (slower the first time per letter).
+
 # v2.9.0
 - Text tool "Smart shapes": letters are built from a few stretched, skewed and rotated objects (square, slope, circle, crescent, blob, horn) fitted to each letter by search, instead of many little squares. Quality sets how close the fit gets. Letters are cached, so repeats are instant.
 

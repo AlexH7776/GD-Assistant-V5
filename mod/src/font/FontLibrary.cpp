@@ -397,7 +397,10 @@ std::vector<fit::Placed> const& glyphFit(Loaded* f, int glyph, int quality, std:
         }
     }
     if (!contours.empty() && minX < maxX && minY < maxY) {
-        int const cellsPerCap = static_cast<int>(22 + 4.2 * quality);
+        // 1-10 as before; 11-20 keep getting finer and search harder
+        double const q = quality;
+        double const lo = std::min(q, 10.0), hi = std::max(0.0, q - 10.0);
+        int const cellsPerCap = static_cast<int>(22 + 4.2 * lo + 3.0 * hi);
         double const cell = 1.0 / cellsPerCap;
         int const pad = 3;
         fit::Target t;
@@ -408,15 +411,14 @@ std::vector<fit::Placed> const& glyphFit(Loaded* f, int glyph, int quality, std:
         t.H = static_cast<int>(std::ceil((maxY - minY) / cell)) + 2 * pad;
         if (static_cast<long>(t.W) * t.H <= 200000) {
             t.inside = text::rasterize(contours, t.ox, t.oy, t.cell, t.W, t.H);
-            double const q = quality;
             fit::Settings s;
-            s.coverage = 0.85 + 0.014 * q;
+            s.coverage = q <= 10 ? 0.85 + 0.014 * q : std::min(0.997, 0.99 + 0.0007 * hi);
             s.spillWeight = 4 + q;
-            s.maxSpill = 0.07 - 0.005 * q;
-            s.candidates = 10 + 3 * quality;
-            s.iterations = 120 + 25 * quality;
+            s.maxSpill = std::max(0.01, 0.07 - 0.005 * q);
+            s.candidates = static_cast<int>(10 + 3 * lo + 2 * hi);
+            s.iterations = static_cast<int>(120 + 25 * lo + 15 * hi);
             s.maxShapes = 20 + 6 * quality;
-            s.minGain = 0.012 - 0.001 * q;
+            s.minGain = std::max(0.0008, 0.012 - 0.001 * q);
             s.seed = 1234567u + static_cast<uint32_t>(glyph) * 2654435761u;
             placed = fit::fitShapes(t, lib, s);
         }
@@ -509,9 +511,9 @@ matjson::Value textShapes(matjson::Value const& req) {
     if (!f) throw std::runtime_error("couldn't read the font '" + entry->name + "'");
 
     double const size = std::clamp(numField(req, "size", 60), 1.0, 20000.0);
-    int const quality = std::clamp(static_cast<int>(std::lround(numField(req, "quality", 5))), 1, 10);
+    int const quality = std::clamp(static_cast<int>(std::lround(numField(req, "quality", 5))), 1, 20);
     static constexpr int CELLS[] = {5, 7, 9, 12, 15, 19, 24, 30, 38, 48};
-    int const cellsPerCap = CELLS[quality - 1];
+    int const cellsPerCap = CELLS[std::min(quality, 10) - 1]; // pixel mode tops out at 10
     bool smooth = true;
     if (req.contains("smooth") && req["smooth"].isBool()) smooth = req["smooth"].asBool().unwrapOr(true);
     double const spacing = numField(req, "spacing", 0);

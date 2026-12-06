@@ -7,6 +7,7 @@
 #include "ToolStore.hpp"
 #include "UIRules.hpp"
 #include "VersionsUI.hpp"
+#include "font/FontLibrary.hpp"
 #include "font/FontPicker.hpp"
 #include "script/GameScript.hpp"
 
@@ -28,8 +29,30 @@ namespace cgd {
 // ---------------------------------------------------------------------------
 // Running tools
 // ---------------------------------------------------------------------------
-static void runScriptTool(LevelEditorLayer* lel, Recipe const& recipe, matjson::Value const& params) {
-    if (recipe.selection == "required") {
+static void runScriptTool(LevelEditorLayer* lel, Recipe const& recipe, matjson::Value const& params,
+                          matjson::Value const& rerunData = matjson::Value(), int attempt = 0);
+
+// Runs a tool again for gd.rerun_when_ready (e.g. text fitted in the
+// background): waits out a playtest, gives up if the editor or tool is gone.
+static void rerunTool(std::string const& toolId, matjson::Value const& params, matjson::Value const& data, int attempt) {
+    auto lel = LevelEditorLayer::get();
+    if (!lel || !lel->m_editorUI) return;
+    auto recipe = ToolStore::get().find(toolId);
+    if (!recipe) return;
+    if (lel->m_playbackMode != PlaybackMode::Not) {
+        lel->m_editorUI->runAction(CCSequence::create(
+            CCDelayTime::create(.5f),
+            CallFuncExt::create([toolId, params, data, attempt] { rerunTool(toolId, params, data, attempt); }),
+            nullptr
+        ));
+        return;
+    }
+    runScriptTool(lel, *recipe, params, data, attempt);
+}
+
+static void runScriptTool(LevelEditorLayer* lel, Recipe const& recipe, matjson::Value const& params,
+                          matjson::Value const& rerunData, int attempt) {
+    if (recipe.selection == "required" && attempt == 0) {
         auto sel = lel->m_editorUI->getSelectedObjects();
         if (!sel || sel->count() == 0) {
             Notification::create(recipe.label + ": select some objects first", NotificationIcon::Warning)->show();
@@ -40,11 +63,18 @@ static void runScriptTool(LevelEditorLayer* lel, Recipe const& recipe, matjson::
     o.entry = "run";
     o.params = scriptParams(recipe, params);
     o.maxNew = std::max<int64_t>(1, Mod::get()->getSettingValue<int64_t>("max-new-objects"));
+    o.rerunData = rerunData;
     auto res = script::runInEditor(lel, recipe.script, recipe.id, std::move(o));
     script::showMessages(res, recipe.label);
     if (!res.ok) {
         FLAlertLayer::create(recipe.name.c_str(), displayText(res.error), "OK")->show();
         return;
+    }
+    if (res.rerun && attempt < 3) {
+        // the script is waiting for background work: run it again when that's done
+        std::string toolId = recipe.id;
+        matjson::Value p = params, data = *res.rerun;
+        fonts::whenIdle([toolId, p, data, attempt] { rerunTool(toolId, p, data, attempt + 1); });
     }
     bridge::Edits edits;
     edits.remove = res.remove;

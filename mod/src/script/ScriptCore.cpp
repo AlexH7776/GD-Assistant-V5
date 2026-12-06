@@ -76,6 +76,7 @@ struct Ctx {
     std::vector<std::string> notes;
     std::string output;
     bool outputTruncated = false;
+    std::optional<matjson::Value> rerun;
 
     int real(int uid) const {
         auto it = opts->aliases.find(uid);
@@ -722,6 +723,12 @@ int l_set_color(lua_State* L) {
     return 0;
 }
 
+int l_rerun_when_ready(lua_State* L) {
+    auto c = ctxOf(L);
+    c->rerun = lua_istable(L, 1) ? toJson(L, 1) : matjson::Value::object();
+    return 0;
+}
+
 int l_fonts(lua_State* L) {
     pushJson(L, ctxOf(L)->host->fonts());
     return 1;
@@ -794,7 +801,7 @@ void openSandbox(lua_State* L) {
         {"used_groups", safe<l_used_groups>}, {"free_group", safe<l_free_group>},
         {"view", safe<l_view>}, {"select", safe<l_select>},
         {"color", safe<l_color>}, {"set_color", safe<l_set_color>}, {"notify", safe<l_notify>},
-        {"fonts", safe<l_fonts>}, {"text_shapes", safe<l_text_shapes>},
+        {"fonts", safe<l_fonts>}, {"text_shapes", safe<l_text_shapes>}, {"rerun_when_ready", safe<l_rerun_when_ready>},
         {nullptr, nullptr},
     };
     luaL_newlib(L, GD);
@@ -866,6 +873,10 @@ Result run(std::string const& source, std::string const& chunkName, Host& host, 
         lua_getglobal(L, "gd");
         lua_pushvalue(L, -2);
         lua_setfield(L, -2, "params");
+        if (!options.rerunData.isNull()) {
+            pushJson(L, options.rerunData);
+            lua_setfield(L, -2, "rerun_data");
+        }
         lua_pop(L, 2);
 
         lua_pushcfunction(L, messageHandler);
@@ -926,6 +937,7 @@ Result run(std::string const& source, std::string const& chunkName, Host& host, 
     }
     result.select = std::move(ctx.select);
     for (auto const& [id, ci] : ctx.colors) result.colors.emplace_back(id, ci);
+    result.rerun = std::move(ctx.rerun);
     result.ok = true;
     return result;
 }

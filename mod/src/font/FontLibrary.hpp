@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -40,6 +41,11 @@ matjson::Value fontList();
 // -> {font, pieces = [{t = "r"|"t", x0, y0, x1, y1, c}], bounds, missing}.
 // Throws std::runtime_error with a message for the user.
 matjson::Value textShapes(matjson::Value const& request);
+
+// gd.text_shapes{..., background = true} fits letters on a worker thread and
+// answers {pending = true} until they're done. Calls `callback` on the main
+// thread once no letters are being fitted anymore.
+void whenIdle(std::function<void()> callback);
 
 // White text on transparent, as RGBA rows from the top (for the font picker).
 bool renderPreview(FontEntry const& font, std::string const& text, int heightPx, std::vector<std::uint8_t>& rgba,

@@ -70,6 +70,8 @@ struct Options {
     matjson::Value params = matjson::Value::object();
     // Claude's ids for objects it replaced earlier in a message (old uid -> current uid).
     std::map<int, int> aliases;
+    // Tool buttons: what the previous run passed to gd.rerun_when_ready (gd.rerun_data), or null.
+    matjson::Value rerunData;
 };
 
 struct Result {
@@ -83,6 +85,7 @@ struct Result {
     std::vector<std::string> notifications;
     std::string output;                                   // print() output
     matjson::Value returned;                              // the script's return value
+    std::optional<matjson::Value> rerun;                  // gd.rerun_when_ready(data): run the tool again later
 
     bool changesLevel() const { return !remove.empty() || !replace.empty() || !add.empty() || !colors.empty(); }
 };

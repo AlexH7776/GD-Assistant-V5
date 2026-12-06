@@ -629,8 +629,8 @@ def validate_recipe(recipe) -> dict:
     if script is not None and "run" in recipe:
         raise RecipeError("a tool has either a script or run actions, not both")
     params = recipe.get("params", [])
-    if not isinstance(params, list) or len(params) > 8:
-        raise RecipeError("params must be a list of at most 8 params")
+    if not isinstance(params, list) or len(params) > 10:
+        raise RecipeError("params must be a list of at most 10 params")
     seen = set()
     norm_params = []
     for p in params:

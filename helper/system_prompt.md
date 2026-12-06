@@ -86,7 +86,7 @@ Use `groups` to tag objects that triggers should act on. Pick unused group IDs: 
                                 // button by Copy/Paste on the right). Default ["edit_tab"]; [] = Tools list only
   "popup_scale": 1,             // optional: size of its settings popup, 0.4-1.5 (keep it when re-saving a tool)
   "params": [ {"id": "steps", "label": "Steps", "type": "int", "default": 5, "min": 1, "max": 100} ],
-                                // types: number, int, bool, text  (max 8 params; user fills them in a popup)
+                                // types: number, int, bool, text  (max 10 params; user fills them in a popup)
   "run": [ actions... ]
 }
 ```
@@ -138,6 +138,7 @@ gd.text_shapes{text=, font=, size=, quality=1-10, smooth=true, spacing=0, line_s
     -- "t" = right triangle with legs along x/y, right angle at corner c (0 bottom-left, 1 bottom-right, 2 top-left,
     --       3 top-right) -> object 693 (solid slope, right angle bottom-right): flip_x for c 0/2, flip_y for c 2/3.
 ```
+Fit mode takes `accuracy=0.8-0.997` (share of each letter to cover; also loosens/tightens spill) and `max_objects=` (budget for the whole text, shared by ink area; 0 = no limit) instead of quality. `background=true` fits on a worker thread: it answers `{pending=true, done=, total=}` until ready; a tool then calls `gd.rerun_when_ready{...}` and the mod runs the tool again when the letters are done, with that table as `gd.rerun_data` (e.g. the original view center).
 `method="fit"` (with `shapes={object ids}`, default {211, 693, 3637, 3904, 3896, 3903, 3636, 3876, 3877, 3901, 3936, 3940}) fits few objects by search instead; its pieces are `{id=, x=, y=, sx=, sy=, ax=, ay=}`: place object `id` at x/y with scale_x = sx, scale_y = sy, rotation = ax, props["132"] = ax (X axis angle) and props["131"] = ay (Y axis angle). Any object works as a shape (the mod captures its silhouette). Quality 1-10 trades objects for accuracy; results are cached per letter.
 The built-in **Text** tool (id `text`) uses these; change it with `get_tools` / `create_tool` like any tool.
 An object is a table: `uid, id, x, y, selected`, friendly fields for the keys it has (`rotation, scale, scale_x, scale_y, flip_x, flip_y, groups = {1,2}, color1, color2, z_layer, z_order, editor_layer, target_group, duration, move_x, move_y, easing, opacity, touch_triggered, spawn_triggered, multi_trigger, text, ...`) and `props` (every raw key -> string). Change fields and call `gd.update(o)`; `gd.add(o)` on a copied object duplicates it. Friendly fields win over `props`; set `props["key"]` for anything else.

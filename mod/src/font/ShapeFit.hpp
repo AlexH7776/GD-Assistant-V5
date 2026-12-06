@@ -48,8 +48,9 @@ struct Settings {
     double maxOutside = 1.5;   // ...and may stick out at most this many cells past the outline
     int candidates = 24;       // tried per added shape
     int iterations = 250;      // hill-climb steps per candidate
-    int maxShapes = 60;
+    int maxShapes = 60;        // object budget for this outline
     double minGain = 0.004;    // stop when the best shape adds less than this share of the inside
+    bool merge = true;         // try replacing neighbouring pairs with one shape
     uint32_t seed = 1;
 };
 

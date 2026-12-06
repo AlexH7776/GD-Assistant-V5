@@ -15,9 +15,14 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <condition_variable>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <fstream>
+#include <functional>
+#include <mutex>
+#include <thread>
 #include <iterator>
 #include <map>
 #include <memory>
@@ -373,34 +378,67 @@ std::shared_ptr<fit::ShapeMask> maskFor(int id) {
     return res;
 }
 
+// Finished fits by key (font|glyph|accuracy|budget|shapes). The background
+// worker writes it, so it's guarded.
+std::mutex s_fitMutex;
 std::unordered_map<std::string, std::vector<fit::Placed>> s_glyphFits;
 
-// Placed shapes for one glyph in letter units (capital height = 1).
-std::vector<fit::Placed> const& glyphFit(Loaded* f, int glyph, int quality, std::vector<fit::ShapeMask> const& lib,
-                                         std::string const& libKey) {
-    auto key = f->key + "|" + std::to_string(glyph) + "|" + std::to_string(quality) + "|" + libKey;
+bool cachedFit(std::string const& key, std::vector<fit::Placed>* out) {
+    std::lock_guard lock(s_fitMutex);
     auto it = s_glyphFits.find(key);
-    if (it != s_glyphFits.end()) return it->second;
-    if (s_glyphFits.size() > 5000) s_glyphFits.clear();
+    if (it == s_glyphFits.end()) return false;
+    if (out) *out = it->second;
+    return true;
+}
 
-    std::vector<fit::Placed> placed;
+void storeFit(std::string const& key, std::vector<fit::Placed> placed) {
+    std::lock_guard lock(s_fitMutex);
+    if (s_glyphFits.size() > 5000) s_glyphFits.clear();
+    s_glyphFits[key] = std::move(placed);
+}
+
+// A glyph's outline in letter units (capital height = 1).
+std::vector<text::Contour> letterContours(Loaded* f, int glyph) {
     auto contours = glyphContours(&f->info, glyph, f->capHeight * 0.003);
-    double minX = 1e18, minY = 1e18, maxX = -1e18, maxY = -1e18;
     for (auto& c : contours) {
         for (auto& p : c) {
             p.x /= f->capHeight;
             p.y /= f->capHeight;
+        }
+    }
+    return contours;
+}
+
+double inkArea(std::vector<text::Contour> const& contours) {
+    double sum = 0;
+    for (auto const& c : contours) {
+        for (size_t k = 0; k < c.size(); ++k) {
+            auto const& a = c[k];
+            auto const& b = c[(k + 1) % c.size()];
+            sum += a.x * b.y - b.x * a.y;
+        }
+    }
+    return std::fabs(sum) / 2;
+}
+
+// The search itself (pure: safe on the worker thread). `accuracy` = share of
+// the letter to cover (0.8-0.997), `budget` = most objects for this letter.
+std::vector<fit::Placed> computeFit(std::vector<text::Contour> const& contours, std::vector<fit::ShapeMask> const& lib,
+                                    double accuracy, int budget, uint32_t seed) {
+    std::vector<fit::Placed> placed;
+    double minX = 1e18, minY = 1e18, maxX = -1e18, maxY = -1e18;
+    for (auto const& c : contours) {
+        for (auto const& p : c) {
             minX = std::min(minX, p.x);
             maxX = std::max(maxX, p.x);
             minY = std::min(minY, p.y);
             maxY = std::max(maxY, p.y);
         }
     }
-    if (!contours.empty() && minX < maxX && minY < maxY) {
-        // 1-10 as before; 11-20 keep getting finer and search harder
-        double const q = quality;
-        double const lo = std::min(q, 10.0), hi = std::max(0.0, q - 10.0);
-        int const base = static_cast<int>(22 + 4.2 * lo + 3.0 * hi);
+    if (!contours.empty() && minX < maxX && minY < maxY && budget > 0) {
+        // how demanding: 0 at 80% accuracy, 1 at 99.7%
+        double const demand = std::clamp((accuracy - 0.8) / 0.197, 0.0, 1.0);
+        int const base = static_cast<int>(24 + 70 * demand);
         auto makeTarget = [&](double cell) {
             int const pad = 3;
             fit::Target t;
@@ -420,26 +458,95 @@ std::vector<fit::Placed> const& glyphFit(Loaded* f, int glyph, int quality, std:
             double thin = probe.W > 0 ? fit::thinStroke(probe) : 0; // letter units
             if (thin > 0) cellsPerCap = std::clamp(static_cast<int>(std::ceil(3.0 / thin)), base, std::min(150, base * 2));
         }
-        auto t = makeTarget(1.0 / cellsPerCap);
-        if (t.W > 0) {
+        auto tg = makeTarget(1.0 / cellsPerCap);
+        if (tg.W > 0) {
             fit::Settings s;
-            s.coverage = q <= 10 ? 0.85 + 0.014 * q : std::min(0.997, 0.99 + 0.0007 * hi);
-            s.spillWeight = 4 + q;
-            s.maxSpill = std::max(0.01, 0.07 - 0.005 * q);
-            s.maxOutside = 1.5;
+            s.coverage = std::clamp(accuracy, 0.5, 0.997);
+            s.spillWeight = 4 + 10 * demand;
+            // looser about spilling when less accuracy is asked for (like hand-made text)
+            s.maxSpill = 0.10 - 0.08 * demand;
+            s.maxOutside = 3.0 - 2.0 * demand;
             // more shapes in the library -> more candidates, so each kind still gets tried
             double libScale = std::sqrt(std::max(1.0, lib.size() / 6.0));
-            s.candidates = static_cast<int>((10 + 3 * lo + 2 * hi) * libScale);
-            s.iterations = static_cast<int>(120 + 25 * lo + 15 * hi);
-            s.maxShapes = 20 + 6 * quality;
-            s.minGain = std::max(0.0008, 0.012 - 0.001 * q);
-            s.seed = 1234567u + static_cast<uint32_t>(glyph) * 2654435761u;
-            // 5. final edge polish on a grid twice as fine
+            s.candidates = static_cast<int>((12 + 30 * demand) * libScale);
+            s.iterations = static_cast<int>(150 + 300 * demand);
+            s.maxShapes = budget;
+            s.minGain = 0.012 - 0.011 * demand;
+            s.seed = seed;
+            // final edge polish on a grid twice as fine
             auto fine = makeTarget(0.5 / cellsPerCap);
-            placed = fit::fitShapes(t, lib, s, nullptr, fine.W > 0 ? &fine : nullptr);
+            placed = fit::fitShapes(tg, lib, s, nullptr, fine.W > 0 ? &fine : nullptr);
         }
     }
-    return s_glyphFits.emplace(key, std::move(placed)).first->second;
+    return placed;
+}
+
+// ---- background fitting: one worker thread works through letters to fit ----
+struct FitTask {
+    std::string key;
+    std::vector<text::Contour> contours;
+    std::shared_ptr<std::vector<fit::ShapeMask> const> lib;
+    double accuracy = 0.95;
+    int budget = 0;
+    uint32_t seed = 1;
+};
+
+std::mutex s_queueMutex;
+std::condition_variable s_queueCv;
+std::deque<FitTask> s_queue;
+std::set<std::string> s_inFlight; // queued or being worked on
+bool s_workerStarted = false;
+std::vector<std::function<void()>> s_idleCallbacks; // main thread only
+
+size_t pendingFits() {
+    std::lock_guard lock(s_queueMutex);
+    return s_inFlight.size();
+}
+
+void runIdleCallbacks() {
+    if (pendingFits() != 0 || s_idleCallbacks.empty()) return;
+    auto callbacks = std::move(s_idleCallbacks);
+    s_idleCallbacks.clear();
+    for (auto& cb : callbacks) cb();
+}
+
+void startWorker() {
+    if (s_workerStarted) return;
+    s_workerStarted = true;
+    std::thread([] {
+        for (;;) {
+            FitTask task;
+            {
+                std::unique_lock lock(s_queueMutex);
+                s_queueCv.wait(lock, [] { return !s_queue.empty(); });
+                task = std::move(s_queue.front());
+                s_queue.pop_front();
+            }
+            std::vector<fit::Placed> placed;
+            try {
+                placed = computeFit(task.contours, *task.lib, task.accuracy, task.budget, task.seed);
+            }
+            catch (...) {
+                placed.clear();
+            }
+            storeFit(task.key, std::move(placed));
+            {
+                std::lock_guard lock(s_queueMutex);
+                s_inFlight.erase(task.key);
+            }
+            geode::queueInMainThread([] { runIdleCallbacks(); });
+        }
+    }).detach();
+}
+
+void queueFit(FitTask task) {
+    startWorker();
+    {
+        std::lock_guard lock(s_queueMutex);
+        if (!s_inFlight.insert(task.key).second) return; // already on its way
+        s_queue.push_back(std::move(task));
+    }
+    s_queueCv.notify_one();
 }
 
 std::string strField(matjson::Value const& req, char const* key, std::string def) {
@@ -527,7 +634,17 @@ matjson::Value textShapes(matjson::Value const& req) {
     if (!f) throw std::runtime_error("couldn't read the font '" + entry->name + "'");
 
     double const size = std::clamp(numField(req, "size", 60), 1.0, 20000.0);
-    int const quality = std::clamp(static_cast<int>(std::lround(numField(req, "quality", 5))), 1, 20);
+    int quality = std::clamp(static_cast<int>(std::lround(numField(req, "quality", 5))), 1, 20);
+    // accuracy (share of each letter to cover) and an object budget for the whole text;
+    // older callers give quality 1-20 instead
+    bool const hasAccuracy = req.contains("accuracy") && req["accuracy"].isNumber();
+    double const accuracy = hasAccuracy ? std::clamp(numField(req, "accuracy", 0.95), 0.5, 0.997)
+        : quality <= 10 ? 0.85 + 0.014 * quality : std::min(0.997, 0.99 + 0.0007 * (quality - 10));
+    if (hasAccuracy && !req.contains("quality")) {
+        quality = 1 + static_cast<int>(std::lround(9 * std::clamp((accuracy - 0.8) / 0.197, 0.0, 1.0)));
+    }
+    int const maxObjects = std::max(0, static_cast<int>(numField(req, "max_objects", 0)));
+    bool const background = req.contains("background") && req["background"].isBool() && req["background"].asBool().unwrapOr(false);
     static constexpr int CELLS[] = {5, 7, 9, 12, 15, 19, 24, 30, 38, 48};
     int const cellsPerCap = CELLS[std::min(quality, 10) - 1]; // pixel mode tops out at 10
     bool smooth = true;
@@ -581,6 +698,12 @@ matjson::Value textShapes(matjson::Value const& req) {
     std::set<uint32_t> missing;
     std::vector<std::vector<text::Piece>> linePieces(lines.size());
     lineFits.resize(lines.size());
+    struct Occurrence {
+        size_t line;
+        double gx, base;
+        int glyph;
+    };
+    std::vector<Occurrence> occurrences;
     std::vector<double> widths(lines.size(), 0);
     size_t total = 0;
     int const spaceGlyph = stbtt_FindGlyphIndex(&f->info, ' ');
@@ -609,13 +732,7 @@ matjson::Value textShapes(matjson::Value const& req) {
             }
             double const gx = penFU * s + extra;
             if (fitMode) {
-                for (auto p : glyphFit(f, g, quality, lib, libKey)) {
-                    p.x = gx + p.x * size;
-                    p.y = base + p.y * size;
-                    p.sx *= size;
-                    p.sy *= size;
-                    lineFits[li].push_back(p);
-                }
+                occurrences.push_back({li, gx, base, g}); // fitted below, all letters at once
             }
             else {
                 for (auto p : glyphPieces(f, g, cellsPerCap, smooth)) {
@@ -637,6 +754,78 @@ matjson::Value textShapes(matjson::Value const& req) {
             first = false;
         }
         widths[li] = penFU * s + extra;
+    }
+
+    if (fitMode && !occurrences.empty()) {
+        // each distinct letter gets a share of the object budget by how much ink it has
+        std::map<int, std::vector<text::Contour>> contoursOf;
+        std::map<int, double> areaOf;
+        std::map<int, int> countOf;
+        for (auto const& o : occurrences) {
+            if (!contoursOf.count(o.glyph)) {
+                contoursOf[o.glyph] = letterContours(f, o.glyph);
+                areaOf[o.glyph] = inkArea(contoursOf[o.glyph]);
+            }
+            ++countOf[o.glyph];
+        }
+        double totalArea = 0;
+        for (auto const& [g, a] : areaOf) totalArea += a * countOf[g];
+        auto budgetFor = [&](int g) {
+            if (maxObjects <= 0 || totalArea <= 0) return 300;
+            return std::max(1, static_cast<int>(std::floor(maxObjects * areaOf[g] / totalArea)));
+        };
+        std::shared_ptr<std::vector<fit::ShapeMask> const> libPtr = std::make_shared<std::vector<fit::ShapeMask>>(lib);
+        std::string const accKey = std::to_string(std::lround(accuracy * 1000));
+        std::map<int, std::vector<fit::Placed>> fits;
+        size_t ready = 0;
+        for (auto const& [g, contours] : contoursOf) {
+            int const budget = budgetFor(g);
+            auto key = f->key + "|" + std::to_string(g) + "|" + accKey + "|" + std::to_string(budget) + "|" + libKey;
+            std::vector<fit::Placed> got;
+            if (cachedFit(key, &got)) {
+                fits[g] = std::move(got);
+                ++ready;
+                continue;
+            }
+            uint32_t const seed = 1234567u + static_cast<uint32_t>(g) * 2654435761u;
+            if (background) {
+                FitTask task;
+                task.key = key;
+                task.contours = contours;
+                task.lib = libPtr;
+                task.accuracy = accuracy;
+                task.budget = budget;
+                task.seed = seed;
+                queueFit(std::move(task));
+                continue;
+            }
+            auto placed = computeFit(contours, lib, accuracy, budget, seed);
+            storeFit(key, placed);
+            fits[g] = std::move(placed);
+            ++ready;
+        }
+        if (ready < contoursOf.size()) {
+            // background: not done yet (the caller runs again when it is)
+            auto out = matjson::Value::object();
+            out["pending"] = true;
+            out["done"] = static_cast<int>(ready);
+            out["total"] = static_cast<int>(contoursOf.size());
+            out["font"] = entry->name;
+            out["pieces"] = matjson::Value::array();
+            return out;
+        }
+        size_t count = 0;
+        for (auto const& o : occurrences) {
+            for (auto p : fits[o.glyph]) {
+                p.x = o.gx + p.x * size;
+                p.y = o.base + p.y * size;
+                p.sx *= size;
+                p.sy *= size;
+                lineFits[o.line].push_back(p);
+                ++count;
+            }
+        }
+        if (count > 30000) throw std::runtime_error("that text needs more than 30000 objects; use less text or a lower accuracy");
     }
 
     double maxW = 0;
@@ -708,6 +897,11 @@ matjson::Value textShapes(matjson::Value const& req) {
     out["width"] = round3(maxW);
     out["missing"] = miss;
     return out;
+}
+
+void whenIdle(std::function<void()> callback) {
+    s_idleCallbacks.push_back(std::move(callback));
+    geode::queueInMainThread([] { runIdleCallbacks(); });
 }
 
 bool renderPreview(FontEntry const& font, std::string const& text, int heightPx, std::vector<std::uint8_t>& rgba,

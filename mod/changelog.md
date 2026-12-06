@@ -1,3 +1,9 @@
+# v2.10.0
+- Text tool: two quality settings instead of one: Accuracy % (how much of each letter to cover) and Max objects (a budget for the whole text, shared by how much ink each letter has).
+- Smart shapes run in the background: keep building while the text is fitted; it appears where you started it when done.
+- Fewer objects for the same look: shapes are matched to the overall outline of each area (a whole curve can become one crescent), neighbouring pieces get merged into one where possible, and the search makes bigger moves. Lower accuracy is looser about spilling, like hand-made text.
+- Tools can have up to 10 settings.
+
 # v2.9.2
 - Smart shapes fit thin strokes and curves much better: a finer grid for fonts with hairlines, thin parts count more, spill farther from the outline costs more (no more spikes), and a final edge polish on a 2x finer grid.
 - Six more shapes: ring, lens, curved teardrop, thick crescent, four-sided shape and shield.

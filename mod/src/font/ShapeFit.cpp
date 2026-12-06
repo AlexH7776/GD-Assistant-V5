@@ -97,10 +97,68 @@ struct Eval {
     bool valid = false;
 };
 
+// Centroid and covariance of a set of points (a shape's overall "outline").
+struct Mom {
+    double cx = 0, cy = 0, xx = 0, xy = 0, yy = 0, n = 0;
+    void add(double x, double y) {
+        n += 1;
+        cx += x;
+        cy += y;
+        xx += x * x;
+        xy += x * y;
+        yy += y * y;
+    }
+    bool finish(double pad) { // pad: variance of one sample square
+        if (n < 1) return false;
+        cx /= n;
+        cy /= n;
+        xx = xx / n - cx * cx + pad;
+        xy = xy / n - cx * cy;
+        yy = yy / n - cy * cy + pad;
+        return xx > 0 && yy > 0;
+    }
+};
+
+// Square root (or inverse square root) of a symmetric positive 2x2 matrix [a b; b c].
+bool sqrtSym(double a, double b, double c, bool inverse, double out[4]) {
+    double tr = a + c, det = a * c - b * b;
+    double disc = std::sqrt(std::max(0.0, tr * tr / 4 - det));
+    double l1 = tr / 2 + disc, l2 = tr / 2 - disc;
+    if (!(l2 > 1e-14)) return false;
+    double vx, vy;
+    if (std::fabs(b) > 1e-14) {
+        vx = l1 - c;
+        vy = b;
+    }
+    else if (a >= c) {
+        vx = 1;
+        vy = 0;
+    }
+    else {
+        vx = 0;
+        vy = 1;
+    }
+    double len = std::hypot(vx, vy);
+    vx /= len;
+    vy /= len;
+    double s1 = std::sqrt(l1), s2 = std::sqrt(l2);
+    if (inverse) {
+        s1 = 1 / s1;
+        s2 = 1 / s2;
+    }
+    // s1 * v v^T + s2 * w w^T with w = (-vy, vx)
+    out[0] = s1 * vx * vx + s2 * vy * vy;
+    out[1] = s1 * vx * vy - s2 * vx * vy;
+    out[2] = out[1];
+    out[3] = s1 * vy * vy + s2 * vx * vx;
+    return true;
+}
+
 struct Fitter {
     Target const& T;
     std::vector<ShapeMask> const& L;
     Settings const& S;
+    std::vector<Mom> libMom;     // each library shape's overall outline (local units)
     std::vector<int> cover;      // shapes covering each cell
     std::vector<float> weight;   // inside cells: how much covering them is worth
     std::vector<float> outside;  // outside cells: distance past the outline (cells)
@@ -131,6 +189,95 @@ struct Fitter {
         for (size_t k = 0; k < n; ++k) out[k] = T.inside[k] ? 0 : 1;
         outside = chamfer(out, T.W, T.H, false);
         for (auto& v : outside) v = v > 0 ? v - 0.5f : 0.f;
+        for (auto const& m : L) {
+            Mom mo;
+            for (int j = 0; j < m.h; ++j) {
+                for (int i = 0; i < m.w; ++i) {
+                    if (m.bits[static_cast<size_t>(j) * m.w + i]) mo.add(m.x0 + (i + 0.5) * m.px, m.y0 + (j + 0.5) * m.px);
+                }
+            }
+            if (!mo.finish(m.px * m.px / 12)) mo.n = 0;
+            libMom.push_back(mo);
+        }
+    }
+
+    int coveredInside() const {
+        int n = 0;
+        for (size_t k = 0; k < cover.size(); ++k) n += (T.inside[k] && cover[k] > 0) ? 1 : 0;
+        return n;
+    }
+
+    // Open (inside, uncovered) cells connected to the seed within `R` cells of it.
+    std::vector<int> regionAround(int si, int sj, double R) const {
+        std::vector<int> out;
+        std::vector<uint8_t> seen(cover.size(), 0);
+        auto open = [&](int i, int j) {
+            if (i < 0 || j < 0 || i >= T.W || j >= T.H) return false;
+            size_t k = static_cast<size_t>(j) * T.W + i;
+            return T.inside[k] && cover[k] == 0 && (i - si) * (i - si) + (j - sj) * (j - sj) <= R * R;
+        };
+        if (!open(si, sj)) return out;
+        out.push_back(sj * T.W + si);
+        seen[static_cast<size_t>(sj) * T.W + si] = 1;
+        for (size_t q = 0; q < out.size(); ++q) {
+            int i = out[q] % T.W, j = out[q] / T.W;
+            for (int dj = -1; dj <= 1; ++dj) {
+                for (int di = -1; di <= 1; ++di) {
+                    int a = i + di, b = j + dj;
+                    if (!open(a, b)) continue;
+                    size_t k = static_cast<size_t>(b) * T.W + a;
+                    if (seen[k]) continue;
+                    seen[k] = 1;
+                    out.push_back(static_cast<int>(k));
+                }
+            }
+        }
+        return out;
+    }
+
+    // Shapes whose overall outline matches the region's (same centroid and
+    // spread): 8 turns x mirrored or not, for every library shape. Best `keep`.
+    std::vector<Placed> matchRegion(std::vector<int> const& cells, size_t keep) const {
+        std::vector<std::pair<double, Placed>> found;
+        Mom r;
+        for (int k : cells) r.add(T.ox + (k % T.W + 0.5) * T.cell, T.oy + (k / T.W + 0.5) * T.cell);
+        if (!r.finish(T.cell * T.cell / 12)) return {};
+        double Lr[4];
+        if (!sqrtSym(r.xx, r.xy, r.yy, false, Lr)) return {};
+        for (size_t s = 0; s < L.size(); ++s) {
+            auto const& m = libMom[s];
+            double Li[4];
+            if (m.n < 1 || !sqrtSym(m.xx, m.xy, m.yy, true, Li)) continue;
+            for (int mirror = 0; mirror < 2; ++mirror) {
+                for (int turn = 0; turn < 8; ++turn) {
+                    double th = turn * PI / 4, c = std::cos(th), sn = std::sin(th);
+                    double R[4] = {c, -sn, sn, c};
+                    if (mirror) {
+                        R[1] = -R[1];
+                        R[3] = -R[3];
+                    }
+                    // A = Lr * R * Li
+                    double RL[4] = {R[0] * Li[0] + R[1] * Li[2], R[0] * Li[1] + R[1] * Li[3],
+                                    R[2] * Li[0] + R[3] * Li[2], R[2] * Li[1] + R[3] * Li[3]};
+                    double A[4] = {Lr[0] * RL[0] + Lr[1] * RL[2], Lr[0] * RL[1] + Lr[1] * RL[3],
+                                   Lr[2] * RL[0] + Lr[3] * RL[2], Lr[2] * RL[1] + Lr[3] * RL[3]};
+                    Placed p;
+                    p.shape = static_cast<int>(s);
+                    p.sx = std::hypot(A[0], A[2]);
+                    p.ax = std::atan2(-A[2], A[0]) / DEG;
+                    p.sy = std::hypot(A[1], A[3]);
+                    p.ay = std::atan2(A[1], A[3]) / DEG;
+                    p.x = r.cx - (A[0] * m.cx + A[1] * m.cy);
+                    p.y = r.cy - (A[2] * m.cx + A[3] * m.cy);
+                    double sc = score(eval(p));
+                    if (sc > -1e17) found.push_back({sc, p});
+                }
+            }
+        }
+        std::sort(found.begin(), found.end(), [](auto const& a, auto const& b) { return a.first > b.first; });
+        std::vector<Placed> out;
+        for (size_t k = 0; k < found.size() && k < keep; ++k) out.push_back(found[k].second);
+        return out;
     }
 
     double uni() { return std::uniform_real_distribution<double>(0.0, 1.0)(rng); }
@@ -197,32 +344,63 @@ struct Fitter {
 
     // Hill climbing: random tweaks of one or two numbers, kept when not worse.
     // `step` scales the tweaks (small for polishing).
+    // Early on (step >= 1) it sometimes accepts a slightly worse move, to get
+    // out of dead ends; it returns the best shape it saw.
     Placed climb(Placed p, int iters, double step = 1.0) {
-        double best = score(eval(p));
+        double cur = score(eval(p));
+        Placed best = p;
+        double bestScore = cur;
+        double const t0 = step >= 1.0 ? 1.5 : 0.0;
         for (int k = 0; k < iters; ++k) {
-            double t = step * (0.12 + 0.88 * (1.0 - static_cast<double>(k) / iters));
+            double frac = static_cast<double>(k) / std::max(1, iters);
+            double t = step * (0.12 + 0.88 * (1.0 - frac));
             Placed q = p;
-            switch (rng() % 7) {
+            switch (rng() % 10) {
                 case 0: q.x += gauss() * T.cell * 3 * t; break;
                 case 1: q.y += gauss() * T.cell * 3 * t; break;
                 case 2: q.sx *= std::exp(gauss() * 0.25 * t); break;
                 case 3: q.sy *= std::exp(gauss() * 0.25 * t); break;
-                case 4: q.ax += gauss() * 20 * t; break;
-                case 5: q.ay += gauss() * 20 * t; break;
-                default: {
-                    double d = gauss() * 20 * t; // turn the whole shape
+                case 4: { // grow/shrink both ways
+                    double f = std::exp(gauss() * 0.25 * t);
+                    q.sx *= f;
+                    q.sy *= f;
+                    break;
+                }
+                case 5: q.ax += gauss() * 20 * t; break;
+                case 6: q.ay += gauss() * 20 * t; break;
+                case 7: { // turn the whole shape
+                    double d = gauss() * 20 * t;
                     q.ax += d;
                     q.ay += d;
                     break;
                 }
+                case 8: { // shear
+                    double d = gauss() * 12 * t;
+                    q.ax += d;
+                    q.ay -= d;
+                    break;
+                }
+                default: { // a big turn plus a move (escapes dead ends)
+                    double d = gauss() * 60 * t;
+                    q.ax += d;
+                    q.ay += d;
+                    q.x += gauss() * T.cell * 2 * t;
+                    q.y += gauss() * T.cell * 2 * t;
+                    break;
+                }
             }
             double sc = score(eval(q));
-            if (sc >= best) {
-                best = sc;
+            double temp = t0 * (1.0 - frac);
+            if (sc >= cur || (temp > 0 && sc > -1e17 && uni() < std::exp((sc - cur) / temp))) {
                 p = q;
+                cur = sc;
+                if (sc > bestScore) {
+                    bestScore = sc;
+                    best = q;
+                }
             }
         }
-        return p;
+        return best;
     }
 
     // Distance of uncovered inside cells to everything else (where to put the next shape).
@@ -348,74 +526,154 @@ double thinStroke(Target const& t) {
 std::vector<Placed> fitShapes(Target const& target, std::vector<ShapeMask> const& library, Settings const& s, Stats* stats,
                               Target const* fine) {
     std::vector<Placed> placed;
-    if (library.empty() || target.W <= 0 || target.H <= 0) return placed;
+    if (library.empty() || target.W <= 0 || target.H <= 0 || s.maxShapes <= 0) return placed;
     Fitter f(target, library, s);
     if (f.insideTotal == 0) return placed;
     int const minGain = std::max(2, static_cast<int>(std::ceil(s.minGain * f.insideTotal)));
+    int const goal = static_cast<int>(std::ceil(s.coverage * f.insideTotal));
 
-    auto coveredInside = [&] {
-        int n = 0;
-        for (size_t k = 0; k < f.cover.size(); ++k) n += (target.inside[k] && f.cover[k] > 0) ? 1 : 0;
-        return n;
+    // Adds shapes one by one until the goal, the budget, or nothing worth adding.
+    auto greedy = [&] {
+        while (static_cast<int>(placed.size()) < s.maxShapes && f.coveredInside() < goal) {
+            auto dist = f.openDistance();
+            std::vector<int> order;
+            for (size_t k = 0; k < dist.size(); ++k) {
+                if (dist[k] > 0) order.push_back(static_cast<int>(k));
+            }
+            if (order.empty()) break;
+            // deepest open spots first; thin parts get a boost so hairlines get seeds too
+            std::vector<float> key(dist.size(), 0.f);
+            for (int k : order) key[k] = dist[k] * (0.5f + 0.5f * f.weight[k]);
+            std::sort(order.begin(), order.end(), [&](int a, int b) { return key[a] > key[b]; });
+            size_t top = std::max<size_t>(1, std::min<size_t>(order.size(), std::max<size_t>(6, order.size() / 6)));
+
+            Placed best;
+            double bestScore = -1e18;
+            Eval bestEval;
+            auto consider = [&](Placed p) {
+                p = f.climb(p, s.iterations);
+                auto e = f.eval(p);
+                if (!f.feasible(e)) return;
+                double sc = f.score(e);
+                if (sc > bestScore) {
+                    bestScore = sc;
+                    best = p;
+                    bestEval = e;
+                }
+            };
+            for (int c = 0; c < s.candidates; ++c) {
+                size_t pick = f.uni() < 0.75 ? static_cast<size_t>(f.rng() % top) : static_cast<size_t>(f.rng() % order.size());
+                int cell = order[pick];
+                int si = cell % target.W, sj = cell / target.W;
+                if (c % 2 == 0) {
+                    // a shape matched to the overall outline of the open area around the
+                    // seed (small, medium or large area), then fine-tuned
+                    static constexpr double SIZES[] = {2.5, 5.0, 10.0};
+                    double R = std::max(3.0, dist[cell] * SIZES[(c / 2) % 3]);
+                    for (auto const& p : f.matchRegion(f.regionAround(si, sj, R), 2)) consider(p);
+                }
+                else {
+                    consider(f.seedShape(si, sj, dist[cell]));
+                }
+            }
+            if (bestScore <= -1e17 || bestEval.gainCells < minGain) break;
+            f.add(best, 1);
+            placed.push_back(best);
+        }
     };
 
-    while (static_cast<int>(placed.size()) < s.maxShapes) {
-        if (coveredInside() >= s.coverage * f.insideTotal) break;
-        auto dist = f.openDistance();
-        std::vector<int> order;
-        for (size_t k = 0; k < dist.size(); ++k) {
-            if (dist[k] > 0) order.push_back(static_cast<int>(k));
-        }
-        if (order.empty()) break;
-        // deepest open spots first; thin parts get a boost so hairlines get seeds too
-        std::vector<float> key(dist.size(), 0.f);
-        for (int k : order) key[k] = dist[k] * (0.5f + 0.5f * f.weight[k]);
-        std::sort(order.begin(), order.end(), [&](int a, int b) { return key[a] > key[b]; });
-        size_t top = std::max<size_t>(1, std::min<size_t>(order.size(), std::max<size_t>(6, order.size() / 6)));
-
-        Placed best;
-        double bestScore = -1e18;
-        Eval bestEval;
-        for (int c = 0; c < s.candidates; ++c) {
-            size_t pick = f.uni() < 0.75 ? static_cast<size_t>(f.rng() % top) : static_cast<size_t>(f.rng() % order.size());
-            int cell = order[pick];
-            auto p = f.seedShape(cell % target.W, cell / target.W, dist[cell]);
-            p = f.climb(p, s.iterations);
-            auto e = f.eval(p);
-            if (!f.feasible(e)) continue;
-            double sc = f.score(e);
-            if (sc > bestScore) {
-                bestScore = sc;
-                best = p;
-                bestEval = e;
+    // Drops shapes that barely add anything on their own (smallest first).
+    auto prune = [&] {
+        for (bool changed = true; changed;) {
+            changed = false;
+            int worst = -1, worstUnique = std::numeric_limits<int>::max();
+            for (size_t k = 0; k < placed.size(); ++k) {
+                int unique = 0;
+                f.forCells(placed[k], [&](int idx) {
+                    if (target.inside[idx] && f.cover[idx] == 1) ++unique;
+                });
+                if (unique < worstUnique) {
+                    worstUnique = unique;
+                    worst = static_cast<int>(k);
+                }
+            }
+            if (worst >= 0 && worstUnique < minGain) {
+                f.add(placed[worst], -1);
+                placed.erase(placed.begin() + worst);
+                changed = true;
             }
         }
-        if (bestScore <= -1e17 || bestEval.gainCells < minGain) break;
-        f.add(best, 1);
-        placed.push_back(best);
-    }
+    };
 
-    // Polish: re-fit each shape against all the others.
-    f.polish(placed, 2, s.iterations / 2, 1.0);
-    // Drop shapes that barely add anything on their own (smallest first).
-    for (bool changed = true; changed;) {
-        changed = false;
-        int worst = -1, worstUnique = std::numeric_limits<int>::max();
-        for (size_t k = 0; k < placed.size(); ++k) {
-            int unique = 0;
-            f.forCells(placed[k], [&](int idx) {
-                if (target.inside[idx] && f.cover[idx] == 1) ++unique;
-            });
-            if (unique < worstUnique) {
-                worstUnique = unique;
-                worst = static_cast<int>(k);
+    // Replaces one pair of neighbouring shapes with a single shape matched to
+    // what they covered, if almost nothing is lost. Returns true if it merged.
+    int const mergeLoss = std::max(2, static_cast<int>(f.insideTotal * (0.002 + 0.25 * (1.0 - s.coverage))));
+    auto mergeOnce = [&] {
+        size_t const n = placed.size();
+        std::vector<double> bx0(n), bx1(n), by0(n), by1(n);
+        for (size_t k = 0; k < n; ++k) {
+            double c[8];
+            placedCorners(placed[k], library[placed[k].shape], c);
+            bx0[k] = std::min({c[0], c[2], c[4], c[6]}) - target.cell;
+            bx1[k] = std::max({c[0], c[2], c[4], c[6]}) + target.cell;
+            by0[k] = std::min({c[1], c[3], c[5], c[7]}) - target.cell;
+            by1[k] = std::max({c[1], c[3], c[5], c[7]}) + target.cell;
+        }
+        std::vector<uint8_t> mark(f.cover.size(), 0);
+        for (size_t i = 0; i < n; ++i) {
+            for (size_t j = i + 1; j < n; ++j) {
+                if (bx0[i] > bx1[j] || bx0[j] > bx1[i] || by0[i] > by1[j] || by0[j] > by1[i]) continue;
+                int before = f.coveredInside();
+                f.add(placed[i], -1);
+                f.add(placed[j], -1);
+                std::vector<int> region;
+                auto collect = [&](int idx) {
+                    if (target.inside[idx] && f.cover[idx] == 0 && !mark[idx]) {
+                        mark[idx] = 1;
+                        region.push_back(idx);
+                    }
+                };
+                f.forCells(placed[i], collect);
+                f.forCells(placed[j], collect);
+                for (int idx : region) mark[idx] = 0;
+                Placed best;
+                double bestScore = -1e18;
+                for (auto p : f.matchRegion(region, 3)) {
+                    p = f.climb(p, s.iterations);
+                    auto e = f.eval(p);
+                    if (f.feasible(e) && f.score(e) > bestScore) {
+                        bestScore = f.score(e);
+                        best = p;
+                    }
+                }
+                if (bestScore > -1e17) {
+                    f.add(best, 1);
+                    if (f.coveredInside() >= before - mergeLoss) {
+                        placed[i] = best;
+                        placed.erase(placed.begin() + static_cast<std::ptrdiff_t>(j));
+                        return true;
+                    }
+                    f.add(best, -1);
+                }
+                f.add(placed[i], 1);
+                f.add(placed[j], 1);
             }
         }
-        if (worst >= 0 && worstUnique < minGain) {
-            f.add(placed[worst], -1);
-            placed.erase(placed.begin() + worst);
-            changed = true;
+        return false;
+    };
+
+    // A few rounds: fill, polish, merge, prune, then use any budget freed up.
+    for (int round = 0; round < 3; ++round) {
+        size_t countBefore = placed.size();
+        int coveredBefore = f.coveredInside();
+        greedy();
+        f.polish(placed, 2, s.iterations / 2, 1.0);
+        if (s.merge) {
+            for (int k = 0; k < 60 && mergeOnce(); ++k) {}
         }
+        prune();
+        if (static_cast<int>(placed.size()) >= s.maxShapes || f.coveredInside() >= goal) break;
+        if (round > 0 && placed.size() == countBefore && f.coveredInside() <= coveredBefore) break; // stuck
     }
 
     // Edge polish on the finer grid: small moves only, so edges line up exactly.

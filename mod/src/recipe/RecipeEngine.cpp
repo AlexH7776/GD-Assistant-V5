@@ -715,7 +715,7 @@ bool compileRecipe(matjson::Value const& json, Recipe& out, std::string& error) 
         }
         auto const& params = json["params"];
         if (!params.isNull()) {
-            if (!params.isArray() || params.size() > 8) throw RecipeError("params must be a list of at most 8 params");
+            if (!params.isArray() || params.size() > 10) throw RecipeError("params must be a list of at most 10 params");
             std::set<std::string> seen;
             for (auto const& p : params) {
                 if (!p.isObject()) throw RecipeError("each param must be an object");

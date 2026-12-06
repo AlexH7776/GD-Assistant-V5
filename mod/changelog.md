@@ -1,3 +1,7 @@
+# v2.9.5
+- Text budget mode now gives the most accurate text that fits in Max objects (it searches the accuracy per letter), and passes budget that perfect letters don't need to the others.
+- Accuracy now means covering the letter AND not sticking out, so high accuracy uses more, smaller pieces instead of stopping early.
+
 # v2.9.4
 - Text tool: fixed "attempt to perform arithmetic on a nil value (local 'cx')" when the letters were already fitted.
 - Accuracy goes from 90 to 99.9%. Quality is either/or: Max objects > 0 uses that many objects (no accuracy goal); 0 stops at the Accuracy %.

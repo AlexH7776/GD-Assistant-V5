@@ -484,10 +484,11 @@ std::vector<fit::Placed> computeFit(std::vector<text::Contour> const& contours, 
         if (tg.W > 0) {
             fit::Settings s;
             s.coverage = goal.coverage;
-            s.spillWeight = 4 + 10 * demand;
-            // looser about spilling when less accuracy is asked for (like hand-made text)
-            s.maxSpill = 0.10 - 0.08 * demand;
-            s.maxOutside = 3.0 - 2.0 * demand;
+            // accuracy means both covering the letter AND not sticking out: at 90% a
+            // shape may spill like hand-made text, at 99.9% it has to stay inside
+            s.spillWeight = 4 + 20 * demand;
+            s.maxSpill = 0.10 - 0.095 * demand;
+            s.maxOutside = 3.0 - 2.5 * demand;
             // more shapes in the library -> more candidates, so each kind still gets tried
             double libScale = std::sqrt(std::max(1.0, lib.size() / 6.0));
             s.candidates = static_cast<int>((12 + 30 * demand) * libScale);
@@ -503,6 +504,30 @@ std::vector<fit::Placed> computeFit(std::vector<text::Contour> const& contours, 
     return placed;
 }
 
+// Budget mode: the most accurate fit that needs at most `budget` objects.
+// Higher accuracy needs more objects, so this searches the accuracy (90-99.9%)
+// for the highest one that still fits; if even 99.9% fits, that's it.
+std::vector<fit::Placed> computeBudgetFit(std::vector<text::Contour> const& contours,
+                                          std::vector<fit::ShapeMask> const& lib, int budget, uint32_t seed) {
+    auto top = computeFit(contours, lib, accuracyGoal(0.999), budget, seed);
+    if (static_cast<int>(top.size()) < budget) return top;
+    double lo = 0.9, hi = 0.999;
+    auto best = computeFit(contours, lib, accuracyGoal(lo), budget, seed);
+    if (static_cast<int>(best.size()) >= budget) return best; // even 90% needs the whole budget
+    for (int step = 0; step < 4; ++step) {
+        double mid = (lo + hi) / 2;
+        auto r = computeFit(contours, lib, accuracyGoal(mid), budget, seed);
+        if (static_cast<int>(r.size()) < budget) {
+            best = std::move(r);
+            lo = mid;
+        }
+        else {
+            hi = mid;
+        }
+    }
+    return best;
+}
+
 // ---- background fitting: one worker thread works through letters to fit ----
 struct FitTask {
     std::string key;
@@ -510,6 +535,7 @@ struct FitTask {
     std::shared_ptr<std::vector<fit::ShapeMask> const> lib;
     FitGoal goal;
     int budget = 0;
+    bool budgetSearch = false; // budget mode: computeBudgetFit instead of one accuracy goal
     uint32_t seed = 1;
 };
 
@@ -546,7 +572,8 @@ void startWorker() {
             }
             std::vector<fit::Placed> placed;
             try {
-                placed = computeFit(task.contours, *task.lib, task.goal, task.budget, task.seed);
+                placed = task.budgetSearch ? computeBudgetFit(task.contours, *task.lib, task.budget, task.seed)
+                                           : computeFit(task.contours, *task.lib, task.goal, task.budget, task.seed);
             }
             catch (...) {
                 placed.clear();
@@ -800,34 +827,57 @@ matjson::Value textShapes(matjson::Value const& req) {
             return std::max(1, static_cast<int>(std::floor(maxObjects * areaOf[g] / totalArea)));
         };
         std::shared_ptr<std::vector<fit::ShapeMask> const> libPtr = std::make_shared<std::vector<fit::ShapeMask>>(lib);
-        std::string const accKey = budgetMode ? std::string("budget") : std::to_string(std::lround(accuracy * 1000));
+        std::string const accKey = budgetMode ? std::string("budget2") : std::to_string(std::lround(accuracy * 1000)) + "s";
         std::map<int, std::vector<fit::Placed>> fits;
         size_t ready = 0;
-        for (auto const& [g, contours] : contoursOf) {
-            int const budget = budgetFor(g);
+        // fits (or queues) one letter with a given budget; true when its result is in `fits`
+        auto fitLetter = [&](int g, int budget) {
             auto key = f->key + "|" + std::to_string(g) + "|" + accKey + "|" + std::to_string(budget) + "|" + libKey;
             std::vector<fit::Placed> got;
             if (cachedFit(key, &got)) {
                 fits[g] = std::move(got);
-                ++ready;
-                continue;
+                return true;
             }
             uint32_t const seed = 1234567u + static_cast<uint32_t>(g) * 2654435761u;
             if (background) {
                 FitTask task;
                 task.key = key;
-                task.contours = contours;
+                task.contours = contoursOf[g];
                 task.lib = libPtr;
                 task.goal = goal;
                 task.budget = budget;
+                task.budgetSearch = budgetMode;
                 task.seed = seed;
                 queueFit(std::move(task));
-                continue;
+                return false;
             }
-            auto placed = computeFit(contours, lib, goal, budget, seed);
+            auto placed = budgetMode ? computeBudgetFit(contoursOf[g], lib, budget, seed)
+                                     : computeFit(contoursOf[g], lib, goal, budget, seed);
             storeFit(key, placed);
             fits[g] = std::move(placed);
-            ++ready;
+            return true;
+        };
+        for (auto const& [g, contours] : contoursOf) {
+            if (fitLetter(g, budgetFor(g))) ++ready;
+        }
+        if (budgetMode && ready == contoursOf.size()) {
+            // budget left over by letters that are already as accurate as they get
+            // goes to the letters that used all of theirs (one more round)
+            int used = 0;
+            double cappedArea = 0;
+            for (auto const& [g, placed] : fits) {
+                used += static_cast<int>(placed.size()) * countOf[g];
+                if (static_cast<int>(placed.size()) >= budgetFor(g)) cappedArea += areaOf[g] * countOf[g];
+            }
+            int const leftover = maxObjects - used;
+            if (leftover > 0 && cappedArea > 0) {
+                for (auto const& [g, contours] : contoursOf) {
+                    int const share = budgetFor(g);
+                    if (static_cast<int>(fits[g].size()) < share) continue;
+                    int extra = static_cast<int>(std::floor(leftover * areaOf[g] / cappedArea));
+                    if (extra > 0 && !fitLetter(g, share + extra)) --ready;
+                }
+            }
         }
         if (ready < contoursOf.size()) {
             // background: not done yet (the caller runs again when it is)

@@ -93,6 +93,36 @@ int main() {
             double d = (x - 28) * (x - 28) + (y - 28) * (y - 28);
             return d <= 24 * 24 && d >= 15 * 15;
         }), lib, 40, 0.85, 0.08);
+    // higher accuracy must not end up like a lower one: the strict 99.9% settings
+    // (little spill allowed) still have to cover more, using the gap filling
+    {
+        auto ring = makeTarget(56, 56, [](double x, double y) {
+            double d = (x - 28) * (x - 28) + (y - 28) * (y - 28);
+            return d <= 24 * 24 && d >= 15 * 15;
+        });
+        auto fitAt = [&](double coverage, double demand, int maxShapes, Stats& st) {
+            Settings s;
+            s.coverage = coverage;
+            s.spillWeight = 4 + 20 * demand;
+            s.maxSpill = 0.10 - 0.095 * demand;
+            s.maxOutside = 3.0 - 2.5 * demand;
+            s.candidates = static_cast<int>(12 + 30 * demand);
+            s.iterations = static_cast<int>(150 + 300 * demand);
+            s.maxShapes = maxShapes;
+            s.minGain = 0.012 - 0.011 * demand;
+            return fitShapes(ring, lib, s, &st);
+        };
+        Stats lo, hi, all;
+        auto a = fitAt(0.97, 0.7, 300, lo);
+        auto b = fitAt(0.999, 1.0, 300, hi);
+        auto c = fitAt(1.0, 1.0, 40, all);
+        std::printf("ring 97%%   shapes %2zu  coverage %.4f  spill %.4f\n", a.size(), lo.coverage, lo.spill);
+        std::printf("ring 99.9%% shapes %2zu  coverage %.4f  spill %.4f\n", b.size(), hi.coverage, hi.spill);
+        std::printf("ring max40 shapes %2zu  coverage %.4f  spill %.4f\n", c.size(), all.coverage, all.spill);
+        CHECK(hi.coverage >= lo.coverage - 0.01, "99.9%% covers less (%.4f) than 97%% (%.4f)", hi.coverage, lo.coverage);
+        CHECK(hi.coverage >= 0.97, "99.9%% only covers %.4f", hi.coverage);
+        CHECK(static_cast<int>(c.size()) <= 40, "budget 40 used %zu", c.size());
+    }
     if (g_failures) {
         std::printf("%d fit check(s) failed\n", g_failures);
         return 1;

@@ -164,8 +164,11 @@ struct Fitter {
     std::vector<float> outside;  // outside cells: distance past the outline (cells)
     int insideTotal = 0;
     std::mt19937 rng;
+    double spillW;               // score penalty per spill (S.spillWeight, lower while filling gaps)
+    bool filling = false;        // gap filling: may touch the first ring of cells outside
 
-    Fitter(Target const& t, std::vector<ShapeMask> const& l, Settings const& s) : T(t), L(l), S(s), rng(s.seed) {
+    Fitter(Target const& t, std::vector<ShapeMask> const& l, Settings const& s)
+        : T(t), L(l), S(s), rng(s.seed), spillW(s.spillWeight) {
         size_t n = static_cast<size_t>(T.W) * T.H;
         cover.assign(n, 0);
         for (auto v : T.inside) insideTotal += v ? 1 : 0;
@@ -331,11 +334,44 @@ struct Fitter {
 
     double score(Eval const& e) const {
         if (!e.valid || e.cells == 0) return -1e18;
-        return e.gain - S.spillWeight * e.spillCost;
+        return e.gain - spillW * e.spillCost;
     }
 
     bool feasible(Eval const& e) const {
+        if (filling) {
+            // the ring of cells right outside the outline is a fraction of a GD unit at
+            // normal text sizes: touching it is fine, going past it isn't
+            return e.valid && e.cells > 0 && e.maxOut <= std::max(S.maxOutside, 1.0) &&
+                   e.spill <= std::max(2.0, 0.35 * e.gainCells);
+        }
         return e.valid && e.cells > 0 && e.spill <= S.maxSpill * e.cells + 1 && e.maxOut <= S.maxOutside;
+    }
+
+    // Connected patches (8-neighbour) of open cells: inside and not covered yet.
+    std::vector<std::vector<int>> openPatches() const {
+        std::vector<std::vector<int>> out;
+        std::vector<uint8_t> seen(cover.size(), 0);
+        for (size_t start = 0; start < cover.size(); ++start) {
+            if (seen[start] || !T.inside[start] || cover[start] != 0) continue;
+            std::vector<int> patch{static_cast<int>(start)};
+            seen[start] = 1;
+            for (size_t q = 0; q < patch.size(); ++q) {
+                int i = patch[q] % T.W, j = patch[q] / T.W;
+                for (int dj = -1; dj <= 1; ++dj) {
+                    for (int di = -1; di <= 1; ++di) {
+                        int a = i + di, b = j + dj;
+                        if (a < 0 || b < 0 || a >= T.W || b >= T.H) continue;
+                        size_t k = static_cast<size_t>(b) * T.W + a;
+                        if (seen[k] || !T.inside[k] || cover[k] != 0) continue;
+                        seen[k] = 1;
+                        patch.push_back(static_cast<int>(k));
+                    }
+                }
+            }
+            out.push_back(std::move(patch));
+        }
+        std::sort(out.begin(), out.end(), [](auto const& a, auto const& b) { return a.size() > b.size(); });
+        return out;
     }
 
     void add(Placed const& p, int delta) {
@@ -648,7 +684,10 @@ std::vector<Placed> fitShapes(Target const& target, std::vector<ShapeMask> const
                 }
                 if (bestScore > -1e17) {
                     f.add(best, 1);
-                    if (f.coveredInside() >= before - mergeLoss) {
+                    // never merge below the coverage goal (beyond a couple of cells): that
+                    // made every high accuracy end up like a lower one
+                    int const allowed = std::min(mergeLoss, std::max(2, before - goal));
+                    if (f.coveredInside() >= before - allowed) {
                         placed[i] = best;
                         placed.erase(placed.begin() + static_cast<std::ptrdiff_t>(j));
                         return true;
@@ -674,6 +713,58 @@ std::vector<Placed> fitShapes(Target const& target, std::vector<ShapeMask> const
         prune();
         if (static_cast<int>(placed.size()) >= s.maxShapes || f.coveredInside() >= goal) break;
         if (round > 0 && placed.size() == countBefore && f.coveredInside() <= coveredBefore) break; // stuck
+    }
+
+    // The search above stops when no shape fits cleanly any more (the open parts
+    // left are slivers along the edges, corner tips, gaps between shapes). If the
+    // goal (or the budget) asks for more, fill those patches one by one: shapes
+    // matched to each patch (or a piece of it), allowed to touch the ring of cells
+    // right outside the outline.
+    if (static_cast<int>(placed.size()) < s.maxShapes && f.coveredInside() < goal) {
+        int const fillMin = std::max(2, static_cast<int>(std::ceil(0.0004 * f.insideTotal)));
+        f.filling = true;
+        f.spillW = std::min(s.spillWeight, 4.0);
+        while (static_cast<int>(placed.size()) < s.maxShapes && f.coveredInside() < goal) {
+            auto patches = f.openPatches();
+            auto dist = f.openDistance();
+            Placed best;
+            double bestScore = 0; // must be a net improvement
+            bool found = false;
+            int tried = 0;
+            for (auto const& patch : patches) {
+                if (static_cast<int>(patch.size()) < fillMin || tried >= 6) break; // sorted biggest first
+                ++tried;
+                std::vector<Placed> cands = f.matchRegion(patch, 3);
+                int deep = patch[0];
+                for (int k : patch) {
+                    if (dist[k] > dist[deep]) deep = k;
+                }
+                int si = deep % target.W, sj = deep / target.W;
+                for (double R : {3.0, 6.0, 12.0}) {
+                    auto part = f.regionAround(si, sj, std::max(R, dist[deep] * 2.5));
+                    if (static_cast<int>(part.size()) >= fillMin && part.size() < patch.size()) {
+                        for (auto const& p : f.matchRegion(part, 2)) cands.push_back(p);
+                    }
+                }
+                cands.push_back(f.seedShape(si, sj, dist[deep]));
+                for (auto p : cands) {
+                    p = f.climb(p, std::max(60, s.iterations / 2));
+                    auto e = f.eval(p);
+                    if (!f.feasible(e) || e.gainCells < fillMin) continue;
+                    double sc = f.score(e);
+                    if (sc > bestScore) {
+                        bestScore = sc;
+                        best = p;
+                        found = true;
+                    }
+                }
+            }
+            if (!found) break;
+            f.add(best, 1);
+            placed.push_back(best);
+        }
+        f.filling = false;
+        f.spillW = s.spillWeight;
     }
 
     // Edge polish on the finer grid: small moves only, so edges line up exactly.

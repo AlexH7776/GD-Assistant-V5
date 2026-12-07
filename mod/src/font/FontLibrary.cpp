@@ -380,10 +380,16 @@ std::shared_ptr<fit::ShapeMask> maskFor(int id) {
 
 // Finished fits by key (font|glyph|accuracy|budget|shapes). The background
 // worker writes it, so it's guarded.
-std::mutex s_fitMutex;
-std::unordered_map<std::string, std::vector<fit::Placed>> s_glyphFits;
+struct FitResult {
+    std::vector<fit::Placed> placed;
+    double coverage = 0; // share of the letter covered (fine grid)
+    double spill = 0;    // covered outside / letter
+};
 
-bool cachedFit(std::string const& key, std::vector<fit::Placed>* out) {
+std::mutex s_fitMutex;
+std::unordered_map<std::string, FitResult> s_glyphFits;
+
+bool cachedFit(std::string const& key, FitResult* out) {
     std::lock_guard lock(s_fitMutex);
     auto it = s_glyphFits.find(key);
     if (it == s_glyphFits.end()) return false;
@@ -391,10 +397,10 @@ bool cachedFit(std::string const& key, std::vector<fit::Placed>* out) {
     return true;
 }
 
-void storeFit(std::string const& key, std::vector<fit::Placed> placed) {
+void storeFit(std::string const& key, FitResult result) {
     std::lock_guard lock(s_fitMutex);
     if (s_glyphFits.size() > 5000) s_glyphFits.clear();
-    s_glyphFits[key] = std::move(placed);
+    s_glyphFits[key] = std::move(result);
 }
 
 // A glyph's outline in letter units (capital height = 1).
@@ -437,18 +443,11 @@ FitGoal accuracyGoal(double accuracy) {
     return g;
 }
 
-FitGoal budgetGoal() {
-    FitGoal g;
-    g.coverage = 0.999;  // keep going until the budget is used up...
-    g.demand = 0.8;      // ...with careful shapes
-    g.minGain = 0.0005;  // ...unless a shape would add next to nothing
-    return g;
-}
-
 // The search itself (pure: safe on the worker thread). `budget` = most objects for this letter.
-std::vector<fit::Placed> computeFit(std::vector<text::Contour> const& contours, std::vector<fit::ShapeMask> const& lib,
-                                    FitGoal const& goal, int budget, uint32_t seed) {
-    std::vector<fit::Placed> placed;
+FitResult computeFit(std::vector<text::Contour> const& contours, std::vector<fit::ShapeMask> const& lib,
+                     FitGoal const& goal, int budget, uint32_t seed) {
+    FitResult result;
+    auto& placed = result.placed;
     double minX = 1e18, minY = 1e18, maxX = -1e18, maxY = -1e18;
     for (auto const& c : contours) {
         for (auto const& p : c) {
@@ -498,34 +497,48 @@ std::vector<fit::Placed> computeFit(std::vector<text::Contour> const& contours, 
             s.seed = seed;
             // final edge polish on a grid twice as fine
             auto fine = makeTarget(0.5 / cellsPerCap);
-            placed = fit::fitShapes(tg, lib, s, nullptr, fine.W > 0 ? &fine : nullptr);
+            fit::Stats st;
+            placed = fit::fitShapes(tg, lib, s, &st, fine.W > 0 ? &fine : nullptr);
+            result.coverage = st.coverage;
+            result.spill = st.spill;
         }
     }
-    return placed;
+    return result;
 }
 
-// Budget mode: the most accurate fit that needs at most `budget` objects.
-// Higher accuracy needs more objects, so this searches the accuracy (90-99.9%)
-// for the highest one that still fits; if even 99.9% fits, that's it.
-std::vector<fit::Placed> computeBudgetFit(std::vector<text::Contour> const& contours,
-                                          std::vector<fit::ShapeMask> const& lib, int budget, uint32_t seed) {
-    auto top = computeFit(contours, lib, accuracyGoal(0.999), budget, seed);
-    if (static_cast<int>(top.size()) < budget) return top;
+// How far a fit is from the letter: uncovered share + spill (spill shows more).
+double fitError(FitResult const& r) {
+    return (1.0 - r.coverage) + 2.0 * r.spill;
+}
+
+// Budget mode: the most accurate fit that uses (up to) `budget` objects.
+// First the strictest shapes (99.9%), filling until the budget runs out or the
+// letter is fully covered. If the budget ran out, strict shapes may be too small
+// for it: find the highest accuracy whose own fit needs fewer objects than the
+// budget, fill that one up to the budget too, and keep whichever is closer.
+FitResult computeBudgetFit(std::vector<text::Contour> const& contours, std::vector<fit::ShapeMask> const& lib,
+                           int budget, uint32_t seed) {
+    auto filled = [&](double accuracy) {
+        auto g = accuracyGoal(accuracy);
+        g.coverage = 1.0; // keep adding objects: only the budget (or a finished letter) stops it
+        g.minGain = 0.0005;
+        return computeFit(contours, lib, g, budget, seed);
+    };
+    auto top = filled(0.999);
+    if (static_cast<int>(top.placed.size()) < budget) return top; // the letter is done before the budget
     double lo = 0.9, hi = 0.999;
-    auto best = computeFit(contours, lib, accuracyGoal(lo), budget, seed);
-    if (static_cast<int>(best.size()) >= budget) return best; // even 90% needs the whole budget
+    auto loose = computeFit(contours, lib, accuracyGoal(lo), budget, seed);
+    if (static_cast<int>(loose.placed.size()) >= budget) {
+        return fitError(loose) < fitError(top) ? loose : top; // even 90% needs the whole budget
+    }
     for (int step = 0; step < 4; ++step) {
         double mid = (lo + hi) / 2;
         auto r = computeFit(contours, lib, accuracyGoal(mid), budget, seed);
-        if (static_cast<int>(r.size()) < budget) {
-            best = std::move(r);
-            lo = mid;
-        }
-        else {
-            hi = mid;
-        }
+        if (static_cast<int>(r.placed.size()) < budget) lo = mid;
+        else hi = mid;
     }
-    return best;
+    auto best = filled(lo);
+    return fitError(best) < fitError(top) ? best : top;
 }
 
 // ---- background fitting: one worker thread works through letters to fit ----
@@ -570,13 +583,13 @@ void startWorker() {
                 task = std::move(s_queue.front());
                 s_queue.pop_front();
             }
-            std::vector<fit::Placed> placed;
+            FitResult placed;
             try {
                 placed = task.budgetSearch ? computeBudgetFit(task.contours, *task.lib, task.budget, task.seed)
                                            : computeFit(task.contours, *task.lib, task.goal, task.budget, task.seed);
             }
             catch (...) {
-                placed.clear();
+                placed = FitResult{};
             }
             storeFit(task.key, std::move(placed));
             {
@@ -805,6 +818,7 @@ matjson::Value textShapes(matjson::Value const& req) {
         widths[li] = penFU * s + extra;
     }
 
+    double fitCoverage = -1, fitSpill = -1; // fit mode: how well the objects match the letters
     if (fitMode && !occurrences.empty()) {
         // each distinct letter gets a share of the object budget by how much ink it has
         std::map<int, std::vector<text::Contour>> contoursOf;
@@ -821,19 +835,19 @@ matjson::Value textShapes(matjson::Value const& req) {
         for (auto const& [g, a] : areaOf) totalArea += a * countOf[g];
         // EITHER an object budget (max_objects > 0, accuracy ignored) OR an accuracy goal (no cap)
         bool const budgetMode = maxObjects > 0;
-        FitGoal const goal = budgetMode ? budgetGoal() : accuracyGoal(accuracy);
+        FitGoal const goal = accuracyGoal(accuracy); // accuracy mode only (budget mode searches its own)
         auto budgetFor = [&](int g) {
             if (!budgetMode || totalArea <= 0) return 300;
             return std::max(1, static_cast<int>(std::floor(maxObjects * areaOf[g] / totalArea)));
         };
         std::shared_ptr<std::vector<fit::ShapeMask> const> libPtr = std::make_shared<std::vector<fit::ShapeMask>>(lib);
-        std::string const accKey = budgetMode ? std::string("budget2") : std::to_string(std::lround(accuracy * 1000)) + "s";
-        std::map<int, std::vector<fit::Placed>> fits;
+        std::string const accKey = budgetMode ? std::string("budget3") : std::to_string(std::lround(accuracy * 1000)) + "f";
+        std::map<int, FitResult> fits;
         size_t ready = 0;
         // fits (or queues) one letter with a given budget; true when its result is in `fits`
         auto fitLetter = [&](int g, int budget) {
             auto key = f->key + "|" + std::to_string(g) + "|" + accKey + "|" + std::to_string(budget) + "|" + libKey;
-            std::vector<fit::Placed> got;
+            FitResult got;
             if (cachedFit(key, &got)) {
                 fits[g] = std::move(got);
                 return true;
@@ -865,15 +879,15 @@ matjson::Value textShapes(matjson::Value const& req) {
             // goes to the letters that used all of theirs (one more round)
             int used = 0;
             double cappedArea = 0;
-            for (auto const& [g, placed] : fits) {
-                used += static_cast<int>(placed.size()) * countOf[g];
-                if (static_cast<int>(placed.size()) >= budgetFor(g)) cappedArea += areaOf[g] * countOf[g];
+            for (auto const& [g, r] : fits) {
+                used += static_cast<int>(r.placed.size()) * countOf[g];
+                if (static_cast<int>(r.placed.size()) >= budgetFor(g)) cappedArea += areaOf[g] * countOf[g];
             }
             int const leftover = maxObjects - used;
             if (leftover > 0 && cappedArea > 0) {
                 for (auto const& [g, contours] : contoursOf) {
                     int const share = budgetFor(g);
-                    if (static_cast<int>(fits[g].size()) < share) continue;
+                    if (static_cast<int>(fits[g].placed.size()) < share) continue;
                     int extra = static_cast<int>(std::floor(leftover * areaOf[g] / cappedArea));
                     if (extra > 0 && !fitLetter(g, share + extra)) --ready;
                 }
@@ -890,8 +904,13 @@ matjson::Value textShapes(matjson::Value const& req) {
             return out;
         }
         size_t count = 0;
+        double covSum = 0, spillSum = 0, areaSum = 0;
         for (auto const& o : occurrences) {
-            for (auto p : fits[o.glyph]) {
+            auto const& r = fits[o.glyph];
+            covSum += r.coverage * areaOf[o.glyph];
+            spillSum += r.spill * areaOf[o.glyph];
+            areaSum += areaOf[o.glyph];
+            for (auto p : r.placed) {
                 p.x = o.gx + p.x * size;
                 p.y = o.base + p.y * size;
                 p.sx *= size;
@@ -901,6 +920,10 @@ matjson::Value textShapes(matjson::Value const& req) {
             }
         }
         if (count > 30000) throw std::runtime_error("that text needs more than 30000 objects; use less text or a lower accuracy");
+        if (areaSum > 0) {
+            fitCoverage = covSum / areaSum;
+            fitSpill = spillSum / areaSum;
+        }
     }
 
     double maxW = 0;
@@ -971,6 +994,10 @@ matjson::Value textShapes(matjson::Value const& req) {
     out["bounds"] = matjson::makeObject({{"min_x", round3(bx0)}, {"max_x", round3(bx1)}, {"min_y", round3(by0)}, {"max_y", round3(by1)}});
     out["width"] = round3(maxW);
     out["missing"] = miss;
+    if (fitCoverage >= 0) {
+        out["coverage"] = std::round(fitCoverage * 10000.0) / 10000.0;
+        out["spill"] = std::round(fitSpill * 10000.0) / 10000.0;
+    }
     return out;
 }
 

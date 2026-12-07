@@ -1,3 +1,8 @@
+# v2.9.6
+- Text: high accuracy and big object budgets no longer level off at the same object count. When no clean shape fits any more, the fitter fills the leftover edge slivers, corner tips and gaps patch by patch, and merging can't drop coverage under the goal any more.
+- Text budget mode fills each letter up to its share of Max objects (unless the letter is already fully covered), and keeps the more accurate of a strict and a looser fit.
+- gd.text_shapes fit results include coverage and spill, and the Text tool shows the coverage.
+
 # v2.9.5
 - Text budget mode now gives the most accurate text that fits in Max objects (it searches the accuracy per letter), and passes budget that perfect letters don't need to the others.
 - Accuracy now means covering the letter AND not sticking out, so high accuracy uses more, smaller pieces instead of stopping early.

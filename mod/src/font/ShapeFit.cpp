@@ -92,6 +92,7 @@ struct Eval {
     double spillCost = 0;  // outside cells, weighted by how far out they are
     int gainCells = 0;
     int spill = 0;
+    int ringSpill = 0;     // spill cells right next to the outline
     int cells = 0;
     float maxOut = 0;      // how far (cells) past the outline it reaches
     bool valid = false;
@@ -287,7 +288,8 @@ struct Fitter {
     double gauss() { return std::normal_distribution<double>(0.0, 1.0)(rng); }
 
     // Calls fn(cellIndex) for every grid cell whose center is inside the
-    // placed shape. Returns false if the shape is degenerate or leaves the grid.
+    // placed shape. Returns false if the shape is degenerate or its ink (not
+    // just its box) leaves the grid; then fn isn't called at all.
     template <class F>
     bool forCells(Placed const& p, F&& fn) const {
         auto const& m = L[p.shape];
@@ -301,9 +303,29 @@ struct Fitter {
         placedCorners(p, m, c);
         double minx = std::min({c[0], c[2], c[4], c[6]}), maxx = std::max({c[0], c[2], c[4], c[6]});
         double miny = std::min({c[1], c[3], c[5], c[7]}), maxy = std::max({c[1], c[3], c[5], c[7]});
+        double const gw = T.W * T.cell, gh = T.H * T.cell;
+        if (!(minx > T.ox - gw && maxx < T.ox + 2 * gw && miny > T.oy - gh && maxy < T.oy + 2 * gh)) return false; // far too big / far away
         int i0 = static_cast<int>(std::floor((minx - T.ox) / T.cell)), i1 = static_cast<int>(std::floor((maxx - T.ox) / T.cell));
         int j0 = static_cast<int>(std::floor((miny - T.oy) / T.cell)), j1 = static_cast<int>(std::floor((maxy - T.oy) / T.cell));
-        if (i0 < 0 || j0 < 0 || i1 >= T.W || j1 >= T.H) return false; // the grid has a margin: leaving it = spilling a lot
+        if (i0 < 0 || j0 < 0 || i1 >= T.W || j1 >= T.H) {
+            // The box sticks out of the grid, but the box is bigger than the ink
+            // (rotation, empty corners): only ink past the grid's margin (well past
+            // the outline) disqualifies the shape.
+            if (static_cast<double>(i1 - i0 + 1) * (j1 - j0 + 1) > 4.0 * T.W * T.H) return false;
+            for (int j = j0; j <= j1; ++j) {
+                bool rowOut = j < 0 || j >= T.H;
+                double cy = T.oy + (j + 0.5) * T.cell - p.y;
+                for (int i = i0; i <= i1; ++i) {
+                    if (!rowOut && i >= 0 && i < T.W) continue;
+                    double cx = T.ox + (i + 0.5) * T.cell - p.x;
+                    if (m.at(i11 * cx + i12 * cy, i21 * cx + i22 * cy)) return false;
+                }
+            }
+            i0 = std::max(i0, 0);
+            j0 = std::max(j0, 0);
+            i1 = std::min(i1, T.W - 1);
+            j1 = std::min(j1, T.H - 1);
+        }
         for (int j = j0; j <= j1; ++j) {
             double cy = T.oy + (j + 0.5) * T.cell - p.y;
             for (int i = i0; i <= i1; ++i) {
@@ -321,7 +343,10 @@ struct Fitter {
             if (!T.inside[idx]) {
                 ++e.spill;
                 float d = outside[idx];
-                e.spillCost += 0.25 + 0.75 * std::min(d, 4.f); // a sliver along the edge is cheap, a spike isn't
+                bool const ring = d <= 1.f; // touching the outline (incl. diagonally)
+                if (ring) ++e.ringSpill;
+                // a sliver along the edge is cheap, a spike isn't
+                e.spillCost += (ring && S.ringSpillCost >= 0) ? S.ringSpillCost : 0.25 + 0.75 * std::min(d, 4.f);
                 e.maxOut = std::max(e.maxOut, d);
             }
             else if (cover[idx] == 0) {
@@ -343,6 +368,11 @@ struct Fitter {
             // normal text sizes: touching it is fine, going past it isn't
             return e.valid && e.cells > 0 && e.maxOut <= std::max(S.maxOutside, 1.0) &&
                    e.spill <= std::max(2.0, 0.35 * e.gainCells);
+        }
+        if (S.maxRingSpill >= 0) {
+            // ring cells have their own (looser) limit; only spill past the ring counts as spill
+            return e.valid && e.cells > 0 && e.spill - e.ringSpill <= S.maxSpill * e.cells + 1 &&
+                   e.ringSpill <= S.maxRingSpill * e.cells + 2 && e.maxOut <= S.maxOutside;
         }
         return e.valid && e.cells > 0 && e.spill <= S.maxSpill * e.cells + 1 && e.maxOut <= S.maxOutside;
     }
@@ -509,18 +539,74 @@ struct Fitter {
         return p;
     }
 
-    void polish(std::vector<Placed>& placed, int rounds, int iters, double step) {
+    // keepCoverage: a tweak may cut spill but never uncover part of the letter
+    // (the final polish runs after the coverage goal was reached).
+    void polish(std::vector<Placed>& placed, int rounds, int iters, double step, bool keepCoverage = false) {
         for (int round = 0; round < rounds; ++round) {
             for (auto& p : placed) {
                 add(p, -1);
                 auto q = climb(p, iters, step);
                 auto eq = eval(q), ep = eval(p);
-                if (feasible(eq) && score(eq) > score(ep)) p = q;
+                if (feasible(eq) && score(eq) > score(ep) && (!keepCoverage || !ep.valid || eq.gainCells >= ep.gainCells)) p = q;
                 add(p, 1);
             }
         }
     }
 };
+
+// When the search stalls before the goal (the open parts left are slivers
+// along the edges, corner tips, gaps between shapes), fill those patches one
+// by one: shapes matched to each patch (or a piece of it), allowed to touch the
+// ring of cells right outside the outline. Stops at the goal, the budget, or
+// when nothing worth adding fits.
+void fillGaps(Fitter& f, std::vector<Placed>& placed, Settings const& s, int goal) {
+    Target const& target = f.T;
+    if (static_cast<int>(placed.size()) >= s.maxShapes || f.coveredInside() >= goal) return;
+    int const fillMin = std::max(2, static_cast<int>(std::ceil(0.0004 * f.insideTotal)));
+    f.filling = true;
+    f.spillW = std::min(s.spillWeight, 4.0);
+    while (static_cast<int>(placed.size()) < s.maxShapes && f.coveredInside() < goal) {
+        auto patches = f.openPatches();
+        auto dist = f.openDistance();
+        Placed best;
+        double bestScore = 0; // must be a net improvement
+        bool found = false;
+        int tried = 0;
+        for (auto const& patch : patches) {
+            if (static_cast<int>(patch.size()) < fillMin || tried >= 6) break; // sorted biggest first
+            ++tried;
+            std::vector<Placed> cands = f.matchRegion(patch, 3);
+            int deep = patch[0];
+            for (int k : patch) {
+                if (dist[k] > dist[deep]) deep = k;
+            }
+            int si = deep % target.W, sj = deep / target.W;
+            for (double R : {3.0, 6.0, 12.0}) {
+                auto part = f.regionAround(si, sj, std::max(R, dist[deep] * 2.5));
+                if (static_cast<int>(part.size()) >= fillMin && part.size() < patch.size()) {
+                    for (auto const& p : f.matchRegion(part, 2)) cands.push_back(p);
+                }
+            }
+            cands.push_back(f.seedShape(si, sj, dist[deep]));
+            for (auto p : cands) {
+                p = f.climb(p, std::max(60, s.iterations / 2));
+                auto e = f.eval(p);
+                if (!f.feasible(e) || e.gainCells < fillMin) continue;
+                double sc = f.score(e);
+                if (sc > bestScore) {
+                    bestScore = sc;
+                    best = p;
+                    found = true;
+                }
+            }
+        }
+        if (!found) break;
+        f.add(best, 1);
+        placed.push_back(best);
+    }
+    f.filling = false;
+    f.spillW = s.spillWeight;
+}
 
 } // namespace
 
@@ -715,66 +801,23 @@ std::vector<Placed> fitShapes(Target const& target, std::vector<ShapeMask> const
         if (round > 0 && placed.size() == countBefore && f.coveredInside() <= coveredBefore) break; // stuck
     }
 
-    // The search above stops when no shape fits cleanly any more (the open parts
-    // left are slivers along the edges, corner tips, gaps between shapes). If the
-    // goal (or the budget) asks for more, fill those patches one by one: shapes
-    // matched to each patch (or a piece of it), allowed to touch the ring of cells
-    // right outside the outline.
-    if (static_cast<int>(placed.size()) < s.maxShapes && f.coveredInside() < goal) {
-        int const fillMin = std::max(2, static_cast<int>(std::ceil(0.0004 * f.insideTotal)));
-        f.filling = true;
-        f.spillW = std::min(s.spillWeight, 4.0);
-        while (static_cast<int>(placed.size()) < s.maxShapes && f.coveredInside() < goal) {
-            auto patches = f.openPatches();
-            auto dist = f.openDistance();
-            Placed best;
-            double bestScore = 0; // must be a net improvement
-            bool found = false;
-            int tried = 0;
-            for (auto const& patch : patches) {
-                if (static_cast<int>(patch.size()) < fillMin || tried >= 6) break; // sorted biggest first
-                ++tried;
-                std::vector<Placed> cands = f.matchRegion(patch, 3);
-                int deep = patch[0];
-                for (int k : patch) {
-                    if (dist[k] > dist[deep]) deep = k;
-                }
-                int si = deep % target.W, sj = deep / target.W;
-                for (double R : {3.0, 6.0, 12.0}) {
-                    auto part = f.regionAround(si, sj, std::max(R, dist[deep] * 2.5));
-                    if (static_cast<int>(part.size()) >= fillMin && part.size() < patch.size()) {
-                        for (auto const& p : f.matchRegion(part, 2)) cands.push_back(p);
-                    }
-                }
-                cands.push_back(f.seedShape(si, sj, dist[deep]));
-                for (auto p : cands) {
-                    p = f.climb(p, std::max(60, s.iterations / 2));
-                    auto e = f.eval(p);
-                    if (!f.feasible(e) || e.gainCells < fillMin) continue;
-                    double sc = f.score(e);
-                    if (sc > bestScore) {
-                        bestScore = sc;
-                        best = p;
-                        found = true;
-                    }
-                }
-            }
-            if (!found) break;
-            f.add(best, 1);
-            placed.push_back(best);
-        }
-        f.filling = false;
-        f.spillW = s.spillWeight;
-    }
+    // The search above stops when no shape fits cleanly any more: fill what's left.
+    fillGaps(f, placed, s, goal);
 
     // Edge polish on the finer grid: small moves only, so edges line up exactly.
-    Target const& last = fine && fine->W > 0 && fine->H > 0 ? *fine : target;
-    if (&last != &target) {
+    // It may cut spill but never uncover anything (it used to shrink shapes away
+    // from every edge after the goal was checked). Then whatever is still open on
+    // the fine grid (e.g. the half-cell bands along the edges the coarse grid
+    // can't see) is filled there, up to the same goal.
+    if (fine && fine->W > 0 && fine->H > 0) {
         Settings fs = s;
         fs.maxOutside = s.maxOutside * (target.cell / fine->cell); // same distance in letter units
+        fs.ringSpillCost = 0.08; // a fine cell touching the outline is a sliver of a GD unit
+        fs.maxRingSpill = 0.15;
         Fitter g(*fine, library, fs);
         for (auto const& p : placed) g.add(p, 1);
-        g.polish(placed, 2, std::max(60, s.iterations / 2), 0.35);
+        g.polish(placed, 2, std::max(60, s.iterations / 2), 0.35, true);
+        fillGaps(g, placed, fs, static_cast<int>(std::ceil(s.coverage * g.insideTotal)));
         if (stats) {
             int in = 0, out = 0;
             for (size_t k = 0; k < g.cover.size(); ++k) {

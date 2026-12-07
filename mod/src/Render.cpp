@@ -790,16 +790,45 @@ bool objectMask(LevelEditorLayer* lel, int id, int res, fit::ShapeMask& out) {
     out.y0 = -h / 2.0 * out.px;
     out.bits.assign(static_cast<size_t>(w) * h, 0);
     int on = 0;
+    int minC = w, maxC = -1, minR = h, maxR = -1; // ink bounds (mask rows, bottom = 0)
     for (int row = 0; row < h; ++row) {
         for (int col = 0; col < w; ++col) {
-            bool solid = data[(static_cast<size_t>(row) * w + col) * 4 + 3] > 127;
+            // "solid" = what looks solid: many of these sprites have soft, faded
+            // edges, and the faded rim mustn't count as covering the letter
+            bool solid = data[(static_cast<size_t>(row) * w + col) * 4 + 3] > 191;
             // image rows run top-down; the mask's row 0 is the bottom
-            out.bits[static_cast<size_t>(h - 1 - row) * w + col] = solid ? 1 : 0;
-            on += solid ? 1 : 0;
+            int const mr = h - 1 - row;
+            out.bits[static_cast<size_t>(mr) * w + col] = solid ? 1 : 0;
+            if (solid) {
+                ++on;
+                minC = std::min(minC, col);
+                maxC = std::max(maxC, col);
+                minR = std::min(minR, mr);
+                maxR = std::max(maxR, mr);
+            }
         }
     }
     img->release();
-    return on > 0;
+    if (on == 0) return false;
+    // crop to the ink (plus one pixel), so the mask's box is the shape's own box
+    // and not the sprite's padded square
+    minC = std::max(0, minC - 1);
+    minR = std::max(0, minR - 1);
+    maxC = std::min(w - 1, maxC + 1);
+    maxR = std::min(h - 1, maxR + 1);
+    int const cw = maxC - minC + 1, ch = maxR - minR + 1;
+    std::vector<uint8_t> cropped(static_cast<size_t>(cw) * ch, 0);
+    for (int r = 0; r < ch; ++r) {
+        for (int c = 0; c < cw; ++c) {
+            cropped[static_cast<size_t>(r) * cw + c] = out.bits[static_cast<size_t>(r + minR) * w + (c + minC)];
+        }
+    }
+    out.x0 += minC * out.px;
+    out.y0 += minR * out.px;
+    out.w = cw;
+    out.h = ch;
+    out.bits = std::move(cropped);
+    return true;
 }
 
 matjson::Value editorUI(LevelEditorLayer* lel, int widthPx, bool grid, bool popups,

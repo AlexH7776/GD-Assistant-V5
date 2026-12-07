@@ -1,3 +1,8 @@
+# v2.9.7
+- Text: fixed letters coming out about 90% filled at every accuracy. The final edge polish shrank pieces away from every edge after the accuracy check; now it may only trim spill, and leftover gaps are filled on the fine grid up to the goal.
+- Pieces along the outer edge of a letter are no longer thrown out because their (padded, rotated) box crossed the fitting grid's margin: only real ink past the margin counts, and the margin is the same size at every accuracy.
+- Shape outlines are cropped to their ink and only the visibly solid part counts, so soft-edged pieces no longer leave faded rims.
+
 # v2.9.6
 - Text: high accuracy and big object budgets no longer level off at the same object count. When no clean shape fits any more, the fitter fills the leftover edge slivers, corner tips and gaps patch by patch, and merging can't drop coverage under the goal any more.
 - Text budget mode fills each letter up to its share of Max objects (unless the letter is already fully covered), and keeps the more accurate of a strict and a looser fit.

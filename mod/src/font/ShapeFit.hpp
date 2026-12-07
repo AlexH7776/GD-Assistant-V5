@@ -50,6 +50,9 @@ struct Settings {
     int iterations = 250;      // hill-climb steps per candidate
     int maxShapes = 60;        // object budget for this outline
     double minGain = 0.004;    // stop when the best shape adds less than this share of the inside
+    double ringSpillCost = -1; // >= 0: spill cost of a cell touching the outline (else like any spill cell)
+    double maxRingSpill = -1;  // >= 0: cells touching the outline don't count toward maxSpill, but
+                               // may be at most this share of a shape's cells
     bool merge = true;         // try replacing neighbouring pairs with one shape
     uint32_t seed = 1;
 };

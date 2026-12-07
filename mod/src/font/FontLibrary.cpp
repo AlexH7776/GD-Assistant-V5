@@ -461,14 +461,16 @@ FitResult computeFit(std::vector<text::Contour> const& contours, std::vector<fit
         double const demand = goal.demand;
         int const base = static_cast<int>(24 + 70 * demand);
         auto makeTarget = [&](double cell) {
-            int const pad = 3;
+            // the margin around the letter is the same size on every grid (0.15 of the
+            // capital height): shapes along the outer edge must fit on the fine grid too
+            int const pad = std::max(3, static_cast<int>(std::ceil(0.15 / cell)));
             fit::Target t;
             t.cell = cell;
             t.ox = minX - pad * cell;
             t.oy = minY - pad * cell;
             t.W = static_cast<int>(std::ceil((maxX - minX) / cell)) + 2 * pad;
             t.H = static_cast<int>(std::ceil((maxY - minY) / cell)) + 2 * pad;
-            if (static_cast<long>(t.W) * t.H <= 250000) t.inside = text::rasterize(contours, t.ox, t.oy, t.cell, t.W, t.H);
+            if (static_cast<long>(t.W) * t.H <= 700000) t.inside = text::rasterize(contours, t.ox, t.oy, t.cell, t.W, t.H);
             else t.W = t.H = 0;
             return t;
         };
@@ -841,7 +843,7 @@ matjson::Value textShapes(matjson::Value const& req) {
             return std::max(1, static_cast<int>(std::floor(maxObjects * areaOf[g] / totalArea)));
         };
         std::shared_ptr<std::vector<fit::ShapeMask> const> libPtr = std::make_shared<std::vector<fit::ShapeMask>>(lib);
-        std::string const accKey = budgetMode ? std::string("budget3") : std::to_string(std::lround(accuracy * 1000)) + "f";
+        std::string const accKey = budgetMode ? std::string("budget4") : std::to_string(std::lround(accuracy * 1000)) + "g";
         std::map<int, FitResult> fits;
         size_t ready = 0;
         // fits (or queues) one letter with a given budget; true when its result is in `fits`

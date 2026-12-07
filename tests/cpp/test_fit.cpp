@@ -123,6 +123,34 @@ int main() {
         CHECK(hi.coverage >= 0.97, "99.9%% only covers %.4f", hi.coverage);
         CHECK(static_cast<int>(c.size()) <= 40, "budget 40 used %zu", c.size());
     }
+    // the final fine-grid polish must not shrink shapes away from the edges: a bar
+    // (like an Arial Black "I") at strict 99.9% settings stays (almost) fully covered
+    {
+        auto inBar = [](double x, double y) { return x >= 6 && x < 30 && y >= 4 && y < 76; };
+        auto coarse = makeTarget(36, 80, inBar);
+        Target fineT;
+        fineT.W = 72;
+        fineT.H = 160;
+        fineT.cell = coarse.cell / 2;
+        fineT.inside.assign(static_cast<size_t>(fineT.W) * fineT.H, 0);
+        for (int j = 0; j < fineT.H; ++j) {
+            for (int i = 0; i < fineT.W; ++i) fineT.inside[j * fineT.W + i] = inBar((i + 0.5) / 2, (j + 0.5) / 2) ? 1 : 0;
+        }
+        Settings s;
+        s.coverage = 0.999;
+        s.spillWeight = 24;
+        s.maxSpill = 0.005;
+        s.maxOutside = 0.5;
+        s.candidates = 42;
+        s.iterations = 450;
+        s.maxShapes = 300;
+        s.minGain = 0.001;
+        Stats st;
+        auto placed = fitShapes(coarse, lib, s, &st, &fineT);
+        std::printf("bar 99.9%% fine  shapes %2zu  coverage %.4f  spill %.4f\n", placed.size(), st.coverage, st.spill);
+        CHECK(st.coverage >= 0.97, "strict bar only covers %.4f after the fine polish", st.coverage);
+        CHECK(st.spill <= 0.05, "strict bar spills %.4f", st.spill);
+    }
     if (g_failures) {
         std::printf("%d fit check(s) failed\n", g_failures);
         return 1;

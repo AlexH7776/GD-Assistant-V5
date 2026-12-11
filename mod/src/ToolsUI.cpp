@@ -17,8 +17,11 @@
 #include <Geode/binding/EditorUI.hpp>
 #include <Geode/binding/LevelEditorLayer.hpp>
 #include <Geode/binding/ObjectToolbox.hpp>
+#include <Geode/ui/ColorPickPopup.hpp>
 #include <Geode/ui/SliderNode.hpp>
 
+#include <cctype>
+#include <cstdio>
 #include <random>
 #include <set>
 
@@ -403,15 +406,37 @@ static std::string valueToText(matjson::Value const& v) {
     return "";
 }
 
+// "#rrggbb" or "rrggbb" (spaces ignored) -> color
+static bool parseHexColor(std::string const& text, ccColor3B& out) {
+    std::string s;
+    for (char c : text) {
+        if (!std::isspace(static_cast<unsigned char>(c))) s += c;
+    }
+    if (!s.empty() && s[0] == '#') s.erase(0, 1);
+    if (s.size() != 6 || !std::all_of(s.begin(), s.end(), [](char c) { return std::isxdigit(static_cast<unsigned char>(c)) != 0; }))
+        return false;
+    unsigned long v = std::stoul(s, nullptr, 16);
+    out = {static_cast<GLubyte>((v >> 16) & 255), static_cast<GLubyte>((v >> 8) & 255), static_cast<GLubyte>(v & 255)};
+    return true;
+}
+
+// Text params whose default is a "#rrggbb" color get a swatch and a Pick
+// button (Geode's color picker).
+static bool isColorParam(ParamInfo const& p) {
+    ccColor3B c;
+    return p.type == "text" && p.picker.empty() && p.buttonCall.empty() && p.defaultValue.isString() &&
+        parseHexColor(p.defaultValue.asString().unwrapOr(""), c);
+}
+
 // One or two columns of fields (two when there are more than 4, so the popup
-// always fits on screen). Group fields get "Next free"; script tools can add
-// their own button next to a field.
+// always fits on screen). Group fields get "Next free"; color fields get
+// "Pick"; script tools can add their own button next to a field.
 bool ToolParamsPopup::initParams(Recipe const& recipe) {
     size_t n = recipe.params.size();
     int cols = n > 4 ? 2 : 1;
     int rows = static_cast<int>((n + cols - 1) / cols);
     bool anyButton = std::any_of(recipe.params.begin(), recipe.params.end(), [](ParamInfo const& p) {
-        return p.type == "group" || !p.buttonCall.empty() || !p.picker.empty();
+        return p.type == "group" || !p.buttonCall.empty() || !p.picker.empty() || isColorParam(p);
     });
     bool anySlider = std::any_of(recipe.params.begin(), recipe.params.end(), [](ParamInfo const& p) { return p.slider; });
     // sliders sit under their label + field, so rows get taller when there are any
@@ -440,10 +465,11 @@ bool ToolParamsPopup::initParams(Recipe const& recipe) {
         if (anySlider) y -= 6.f;
         if (p.slider) y += 9.f;
         bool text = p.type == "text";
+        bool color = isColorParam(p);
         float inputW = text ? 104.f : 84.f;
         float inputX = x0 + colW - btnW - inputW / 2.f - 6.f;
 
-        auto label = fittedLabel(p.label, "bigFont.fnt", .45f, colW - btnW - inputW - 24.f);
+        auto label = fittedLabel(p.label, "bigFont.fnt", .45f, colW - btnW - inputW - 24.f - (color ? 20.f : 0.f));
         label->setAnchorPoint({0.f, .5f});
         label->setPosition({x0 + 10.f, y});
         m_mainLayer->addChild(label);
@@ -472,6 +498,17 @@ bool ToolParamsPopup::initParams(Recipe const& recipe) {
             m_mainLayer->addChild(input);
             m_inputs.emplace_back(p.id, input);
 
+            if (color) {
+                ccColor3B c = {255, 255, 255};
+                parseHexColor(input->getString(), c);
+                auto swatch = CCLayerColor::create(ccc4(c.r, c.g, c.b, 255), 14.f, 14.f);
+                swatch->setPosition({inputX - inputW / 2.f - 19.f, y - 7.f});
+                m_mainLayer->addChild(swatch);
+                m_swatches.emplace_back(p.id, swatch);
+                std::string id = p.id;
+                input->setCallback([this, id](std::string const&) { this->updateSwatch(id); });
+            }
+
             if (p.slider) {
                 auto slider = SliderNode::create([](SliderNode*, float) {});
                 slider->setMin(static_cast<float>(p.min));
@@ -494,15 +531,17 @@ bool ToolParamsPopup::initParams(Recipe const& recipe) {
 
         std::string btnLabel = !p.buttonLabel.empty() ? p.buttonLabel
             : p.type == "group" ? "Next free"
-            : p.picker == "font" ? "Fonts" : "";
+            : p.picker == "font" ? "Fonts"
+            : color ? "Pick" : "";
         if (!btnLabel.empty()) {
             auto spr = ButtonSprite::create(btnLabel.c_str(), "goldFont.fnt", "GJ_button_04.png", .8f);
             spr->setScale(std::min(.45f, (btnW - 4.f) / std::max(1.f, spr->getContentWidth())));
             std::string id = p.id, call = p.buttonCall, picker = p.buttonLabel.empty() ? p.picker : "";
             int count = p.count;
-            auto btn = CCMenuItemExt::createSpriteExtra(spr, [this, id, call, count, picker](CCMenuItemSpriteExtra*) {
+            auto btn = CCMenuItemExt::createSpriteExtra(spr, [this, id, call, count, picker, color](CCMenuItemSpriteExtra*) {
                 if (!call.empty()) this->onScriptButton(call);
                 else if (picker == "font") this->onPickFont(id);
+                else if (color) this->onPickColor(id);
                 else this->onNextFree(id, count);
             });
             btn->setPosition({x0 + colW - btnW / 2.f - 2.f, y});
@@ -561,6 +600,35 @@ void ToolParamsPopup::onPickFont(std::string const& id) {
     }
     Ref<ToolParamsPopup> self = this;
     FontPickerPopup::open(current, [self, id](std::string const& name) { self->setParam(id, matjson::Value(name)); });
+}
+
+void ToolParamsPopup::onPickColor(std::string const& id) {
+    ccColor3B current = {255, 255, 255};
+    for (auto const& [pid, input] : m_inputs) {
+        if (pid == id) parseHexColor(input->getString(), current);
+    }
+    auto picker = ColorPickPopup::create(current);
+    if (!picker) return;
+    Ref<ToolParamsPopup> self = this;
+    picker->setCallback([self, id](ccColor4B const& c) {
+        char hex[8];
+        std::snprintf(hex, sizeof(hex), "#%02x%02x%02x", c.r, c.g, c.b);
+        self->setParam(id, matjson::Value(std::string(hex)));
+        self->updateSwatch(id);
+    });
+    picker->show();
+}
+
+void ToolParamsPopup::updateSwatch(std::string const& id) {
+    std::string text;
+    for (auto const& [pid, input] : m_inputs) {
+        if (pid == id) text = input->getString();
+    }
+    ccColor3B c;
+    if (!parseHexColor(text, c)) return;
+    for (auto const& [sid, swatch] : m_swatches) {
+        if (sid == id) swatch->setColor(c);
+    }
 }
 
 void ToolParamsPopup::onNextFree(std::string const& id, int count) {

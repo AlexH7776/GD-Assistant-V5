@@ -1,3 +1,6 @@
+# v2.9.8
+- Tool settings: color fields (text settings whose default is a color like #ffd9a0) show a color swatch and a Pick button that opens a color picker.
+
 # v2.9.7
 - Text: fixed letters coming out about 90% filled at every accuracy. The final edge polish shrank pieces away from every edge after the accuracy check; now it may only trim spill, and leftover gaps are filled on the fine grid up to the goal.
 - Pieces along the outer edge of a letter are no longer thrown out because their (padded, rotated) box crossed the fitting grid's margin: only real ink past the margin counts, and the margin is the same size at every accuracy.
